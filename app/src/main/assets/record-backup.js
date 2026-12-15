@@ -12,7 +12,7 @@
  const ALLOWED=new Set(['image/png','image/jpeg','image/webp','image/gif']);
  const client=globalThis.WordvilleCloud;
  let ownerId='',busy=false,initialized=false,remote=null,remoteVersion='',timer=null,revision=0,muted=false,sessionToken=0,dirty=false,conflict=false;
- const message=$('wv-backup-message'),status=$('wv-backup-state'),backupButton=$('wv-backup-now'),restoreButton=$('wv-restore-now');
+ const message=$('wv-backup-message'),status=$('wv-backup-state'),backupButton=$('wv-backup-now'),restoreButton=$('wv-restore-now'),exportButton=$('wv-export-file'),importButton=$('wv-import-file'),importInput=$('wv-import-input');
  const storage=()=>client.storage.from(BUCKET);
  const say=text=>{message.textContent=text;};
  const path=uid=>uid+'/'+MANIFEST;
@@ -104,6 +104,22 @@
   return uid+'/photos/'+section+'/'+nameHash+'.'+ext;
  }
  function validImage(blob){return blob instanceof Blob&&ALLOWED.has(blob.type)&&blob.size>0&&blob.size<=MAX_IMAGE;}
+ function blobToDataUrl(blob){
+  return new Promise((resolve,reject)=>{
+   const reader=new FileReader();
+   reader.onload=()=>resolve(String(reader.result||''));
+   reader.onerror=()=>reject(reader.error||new Error('이미지 변환 실패'));
+   reader.readAsDataURL(blob);
+  });
+ }
+ function dataUrlToBlob(dataUrl,fallbackType='image/png'){
+  const parts=String(dataUrl||'').split(',');
+  const mime=(parts[0].match(/data:([^;]+)/)||[])[1]||fallbackType;
+  const bin=atob(parts[1]||'');
+  const bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  return new Blob([bytes],{type:mime});
+ }
  function ensureOwner(uid){
   if(!uid||uid!==ownerId)throw new Error('백업 도중 로그인 계정이 바뀌었습니다.');
  }
@@ -122,7 +138,11 @@
  }
  function readOnlySummary(doc){return doc?'서버 백업: '+new Date(doc.savedAt).toLocaleString('ko-KR')+' · 노트 '+doc.entries.length+'건 · 이미지 '+(doc.photos.length+doc.legacyImages.length)+'장':'서버 백업 없음';}
  function present(){status.textContent=ownerId?readOnlySummary(remote):'로그인하면 백업 및 복원을 사용할 수 있습니다.';}
- function controls(){backupButton.disabled=restoreButton.disabled=busy||!ownerId;}
+ function controls(){
+  backupButton.disabled=restoreButton.disabled=busy||!ownerId;
+  if(exportButton)exportButton.disabled=busy;
+  if(importButton)importButton.disabled=busy;
+ }
  async function upload(uid,blob,target,ctype,upsert=true){
   ensureOwner(uid);
   const {error}=await storage().upload(target,blob,{upsert,contentType:ctype,cacheControl:'60'});
@@ -260,6 +280,84 @@
   }catch(error){say('복원 실패 · '+error.message);}
   finally{muted=false;busy=false;controls();}
  }
+ async function exportFile(){
+  if(busy)return;
+  busy=true;controls();
+  try{
+   await globalThis.WordvilleStudy?.ready;
+   const local=await deviceSnapshot();
+   const photos=[];
+   for(const item of local.photos){
+    if(!validImage(item.blob))continue;
+    photos.push({
+     id:item.id,ownerId:item.ownerId||'',wordId:item.wordId,word:item.word,meaning:item.meaning,
+     savedAt:item.savedAt,source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author,
+     type:item.blob.type,dataUrl:await blobToDataUrl(item.blob)
+    });
+   }
+   const legacyImages=[];
+   for(const item of local.legacyImages){
+    if(!validImage(item.blob))continue;
+    legacyImages.push({key:item.key,type:item.blob.type,dataUrl:await blobToDataUrl(item.blob)});
+   }
+   const doc={
+    schema:1,exportedAt:new Date().toISOString(),
+    learning:local.learning,entries:local.entries,events:local.events,photos,legacyImages
+   };
+   const blob=new Blob([JSON.stringify(doc)],{type:'application/json'});
+   const url=URL.createObjectURL(blob);
+   const a=document.createElement('a');
+   a.href=url;
+   a.download='wordville-backup-'+new Date().toISOString().slice(0,10)+'.json';
+   document.body.appendChild(a);
+   a.click();
+   a.remove();
+   setTimeout(()=>URL.revokeObjectURL(url),10000);
+   say('파일 내보내기 완료 · 노트 '+local.entries.length+'건 · 이미지 '+(photos.length+legacyImages.length)+'장');
+  }catch(error){say('파일 내보내기 실패 · '+error.message);}
+  finally{busy=false;controls();}
+ }
+ async function importFile(file){
+  if(busy||!file)return;
+  busy=true;controls();muted=true;
+  try{
+   await globalThis.WordvilleStudy?.ready;
+   const doc=JSON.parse(await file.text());
+   if(!doc||doc.schema!==1||!doc.learning||!Array.isArray(doc.entries)||!Array.isArray(doc.events))
+    throw new Error('올바른 Wordville 백업 파일이 아닙니다.');
+   if(doc.learning[LEARNING]&&!validateLearning(doc.learning[LEARNING]))
+    throw new Error('백업 파일의 학습 기록 형식이 올바르지 않습니다.');
+   const local=await deviceSnapshot();
+   if(hasRecords(local)&&!confirm('현재 기기에 저장된 노트·이미지·학습 기록을 선택한 백업 파일의 기록으로 덮어쓸까요?'))return;
+   const photoItems=(doc.photos||[]).map(item=>({
+    id:item.id,ownerId:ownerId||item.ownerId||'',wordId:item.wordId,word:item.word,meaning:item.meaning,
+    savedAt:item.savedAt,source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author,
+    blob:dataUrlToBlob(item.dataUrl,item.type)
+   }));
+   const oldItems=(doc.legacyImages||[]).map(item=>({
+    key:item.key,blob:dataUrlToBlob(item.dataUrl,item.type)
+   }));
+   const notesDb=await openDb('wordville-thought-notes-v1',2);
+   const albumDb=await openDb('wordville-memory-album-v1',1);
+   const memoryDb=await openDb('wordville-memory',1);
+   try{
+    await writeStore(notesDb,'entries',doc.entries);
+    await writeStore(notesDb,'status-history',doc.events);
+    await writeStore(albumDb,'photos',photoItems);
+    await writeStore(memoryDb,'images',oldItems);
+   }finally{notesDb.close();albumDb.close();memoryDb.close();}
+   for(const k of VISIBLE_FIELDS)if(typeof doc.learning[k]==='string'&&doc.learning[k]){
+    localStorage.setItem(k,doc.learning[k]);
+   }
+   try{
+    if(doc.learning[WORD_TAB])globalThis.WordvilleSettings?.saveWordView(doc.learning[WORD_TAB]);
+   }catch{}
+   if(ownerId)setDirtyFlag(ownerId,true);
+   say('파일 복원 완료 · 앱 화면을 새로 불러옵니다.');
+   location.reload();
+  }catch(error){say('파일 불러오기 실패 · '+error.message);}
+  finally{muted=false;busy=false;controls();}
+ }
  function schedule(){
   if(muted||!ownerId)return;
   dirty=true;revision++;
@@ -326,10 +424,17 @@
    syncOnResume();
   }
  });
+ exportButton?.addEventListener('click',exportFile);
+ importButton?.addEventListener('click',()=>importInput?.click());
+ importInput?.addEventListener('change',async()=>{
+  const file=importInput.files?.[0];
+  importInput.value='';
+  if(file)await importFile(file);
+ });
  backupButton.addEventListener('click',()=>{dirty=true;backup(true);});
  restoreButton.addEventListener('click',()=>restore(false));
  document.addEventListener('wordville-record-changed',schedule);
  document.addEventListener('wordville-auth',event=>identity(event.detail?.id||''));
  client?.auth.getSession().then(({data})=>identity(data.session?.user?.id||'')).catch(()=>identity(''));
- globalThis.WordvilleBackup={backup,restore,deviceSnapshot,hasRecords,schedule};
+ globalThis.WordvilleBackup={backup,restore,exportFile,importFile,deviceSnapshot,hasRecords,schedule};
 })();
