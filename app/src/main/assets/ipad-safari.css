@@ -1,0 +1,43 @@
+/* iPad Air 5 / iPadOS Safari & PWA compatibility (Android WebView untouched) */
+html, body {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
+
+button, a, select, input, textarea, [role="tab"], [role="button"] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+canvas {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+header {
+  padding-top: max(8px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
+}
+
+.wv-bottom-dock {
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  height: calc(var(--wv-bottom, 78px) + env(safe-area-inset-bottom));
+}
+
+@media (pointer: coarse) {
+  button, select, [role="tab"], .wv-bottom-dock button {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 768px) {
+  dialog {
+    max-width: min(740px, calc(100vw - 48px));
+    max-height: calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+}
