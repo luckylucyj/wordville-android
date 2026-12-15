@@ -17,8 +17,10 @@
  const say=text=>{message.textContent=text;};
  const path=uid=>uid+'/'+MANIFEST;
  const markerKey=uid=>'wordville.backup.lastSynced.'+uid;
+ const dirtyKey=uid=>'wordville.backup.dirty.'+uid;
  const safeISO=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
  const getLocal=key=>{try{return localStorage.getItem(key)||'';}catch{return '';}};
+ const setDirtyFlag=(uid,value)=>{if(!uid)return;try{if(value)localStorage.setItem(dirtyKey(uid),'1');else localStorage.removeItem(dirtyKey(uid));}catch{}};
  function validateLearning(raw){
   try{
    const s=JSON.parse(raw);
@@ -181,7 +183,9 @@
    // Publish the new snapshot only after every image has been safely uploaded.
    await upload(uid,blob,path(uid),'application/json');
    remote=doc;remoteVersion=savedAt;dirty=revision!==startingRevision;conflict=false;
-   localStorage.setItem(markerKey(uid),savedAt);present();
+   localStorage.setItem(markerKey(uid),savedAt);
+   setDirtyFlag(uid,dirty);
+   present();
    say('클라우드 백업 완료 · '+new Date(savedAt).toLocaleString('ko-KR')+' · 노트 '+local.entries.length+'건 · 이미지 '+(photos.length+legacyImages.length)+'장');
   }catch(error){say('백업 실패 · '+error.message);}
   finally{
@@ -202,7 +206,7 @@
   }
   return data;
  }
- async function restore(automatic=false){
+ async function restore(automatic=false,allowSyncedOverwrite=false){
   if(busy||!ownerId)return;
   const uid=ownerId;busy=true;controls();muted=true;
   try{
@@ -211,11 +215,11 @@
    if(!server)throw new Error('클라우드 백업이 없습니다. 기록이 있는 앱에서 먼저 백업하세요.');
    const local=await deviceSnapshot();
    if(hasRecords(local)){
-    if(automatic){
+    if(automatic&&!allowSyncedOverwrite){
      say('이 기기에도 기록이 있습니다. 충돌을 막기 위해 자동 복원을 중단했습니다. 서버와 기기 기록을 확인한 뒤 복원 버튼을 선택하세요.');
      return;
     }
-    if(!confirm('현재 기기에 저장된 노트·이미지·학습 기록이 서버 백업 기록으로 바뀔 수 있습니다. 먼저 중요한 기록을 별도로 보관하세요. 서버 백업을 복원하시겠습니까?'))return;
+    if(!automatic&&!confirm('현재 기기에 저장된 노트·이미지·학습 기록이 서버 백업 기록으로 바뀔 수 있습니다. 먼저 중요한 기록을 별도로 보관하세요. 서버 백업을 복원하시겠습니까?'))return;
    }
    if(server.learning[LEARNING]&&!validateLearning(server.learning[LEARNING]))throw new Error('서버 학습 기록이 올바르지 않습니다.');
    // Download and validate EVERYTHING before making any changes to local records.
@@ -250,6 +254,7 @@
    }catch{}
    remote=server;remoteVersion=server.savedAt;dirty=false;conflict=false;
    localStorage.setItem(markerKey(uid),server.savedAt);
+   setDirtyFlag(uid,false);
    say('복원 완료 · 앱 화면을 새로 불러옵니다.');
    location.reload();
   }catch(error){say('복원 실패 · '+error.message);}
@@ -258,8 +263,25 @@
  function schedule(){
   if(muted||!ownerId)return;
   dirty=true;revision++;
+  setDirtyFlag(ownerId,true);
   if(timer)clearTimeout(timer);
   timer=setTimeout(()=>{timer=null;backup(false);},12000);
+ }
+ async function syncOnResume(){
+  if(!ownerId||!initialized||busy)return;
+  const uid=ownerId;
+  const lastSynced=getLocal(markerKey(uid));
+  const hasUnsaved=dirty||getLocal(dirtyKey(uid))==='1';
+  if(!safeISO(lastSynced)||hasUnsaved)return;
+  try{
+   const server=await readRemote(uid);
+   if(ownerId!==uid||busy||dirty||getLocal(dirtyKey(uid))==='1')return;
+   remote=server;remoteVersion=server?.savedAt||'';present();
+   if(server&&Date.parse(server.savedAt)>Date.parse(lastSynced)){
+    say('다른 기기의 최신 백업을 발견했습니다. 자동으로 동기화합니다.');
+    await restore(true,true);
+   }
+  }catch{}
  }
  async function identity(uid){
   if(uid&&uid===ownerId&&initialized)return;
@@ -280,13 +302,30 @@
     say('서버 백업을 발견했습니다. 비어 있는 기기에 기존 기록을 복원합니다.');
     await restore(true);
    }else if(server&&hasRecords(local)){
-    conflict=getLocal(markerKey(requested))!==server.savedAt;
-    say(conflict?'기기 기록과 이전 서버 백업이 모두 있습니다. 자동 덮어쓰기를 차단했습니다. 백업 또는 복원 버튼으로 어느 기록을 유지할지 선택하세요.':'클라우드 백업과 연결됐습니다. 기록 변경 시 자동 백업을 시도합니다.');
+    const lastSynced=getLocal(markerKey(requested));
+    const hasUnsaved=dirty||getLocal(dirtyKey(requested))==='1';
+    if(safeISO(lastSynced)&&Date.parse(server.savedAt)>Date.parse(lastSynced)&&!hasUnsaved){
+     say('다른 기기의 최신 백업을 발견했습니다. 자동으로 동기화합니다.');
+     await restore(true,true);
+    }else{
+     conflict=lastSynced!==server.savedAt;
+     say(conflict?'기기 기록과 이전 서버 백업이 모두 있습니다. 자동 덮어쓰기를 차단했습니다. 백업 또는 복원 버튼으로 어느 기록을 유지할지 선택하세요.':'클라우드 백업과 연결됐습니다. 기록 변경 시 자동 백업을 시도합니다.');
+    }
    }else if(!server&&hasRecords(local)){
     dirty=true;await backup(false);
    }else say('서버와 기기에 아직 저장된 기록이 없습니다.');
   }catch(error){if(token===sessionToken)say('백업 상태 확인 오류: '+error.message);}
  }
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+   if(dirty&&ownerId&&!busy&&!conflict){
+    if(timer){clearTimeout(timer);timer=null;}
+    backup(false);
+   }
+  }else{
+   syncOnResume();
+  }
+ });
  backupButton.addEventListener('click',()=>{dirty=true;backup(true);});
  restoreButton.addEventListener('click',()=>restore(false));
  document.addEventListener('wordville-record-changed',schedule);
