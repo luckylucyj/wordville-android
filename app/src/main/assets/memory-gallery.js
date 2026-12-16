@@ -104,7 +104,7 @@
   return article;
  }
  async function wordPhotos(w){
-  return (await all()).filter(x=>x.ownerId===owner()&&x.wordId===w.id)
+  return (await all()).filter(x=>(x.ownerId === owner() || x.ownerId === '')&&x.wordId===w.id)
    .sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||''));
  }
  async function showSelected(w,item){
@@ -237,7 +237,7 @@
   const previous=selection.value||'all';
   revoked(archiveUrls);destination.replaceChildren();
   let items;
-  try{await discoverLegacy();items=(await all()).filter(x=>x.ownerId===owner());}
+  try{await discoverLegacy();items=(await all()).filter(x=>(x.ownerId === owner() || x.ownerId === ''));}
   catch(e){$('wv-gallery-total').textContent='보관함을 열지 못했습니다: '+e.message;return;}
   if(serial!==archiveSerial)return;
   items.sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||''));
