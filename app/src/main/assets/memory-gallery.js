@@ -1,4 +1,7 @@
-/* Multi-photo vocabulary memory album; independent of existing single-image storage. */
+/* Multi-photo vocabulary memory album; independent of existing single-image storage.
+ * When the shared library is set up on the server, the album shows the same
+ * shared photos on every device and only administrators can add or delete.
+ */
 (() => {
  'use strict';
  const $=id=>document.getElementById(id);
@@ -28,6 +31,28 @@
  function ownerKey(){return owner()||'local';}
  function key(w){return 'legacy:'+ownerKey()+':'+w.id;}
  function current(w){return active===w&&$('word-dialog').open;}
+ // Shared library. While it is not set up on the server, sharedOn() is false
+ // and every path below behaves exactly as it did before.
+ const shared=globalThis.WordvilleShared,sharedModel=globalThis.WordvilleSharedModel;
+ const sharedOn=()=>!!shared?.active;
+ const canEdit=()=>!!shared?.canEdit;
+ const hiddenLocally=item=>sharedOn()&&shared.isPublished(item);
+ const mine=item=>item.ownerId===owner()||item.ownerId==='';
+ let aliasWords=null,aliasIndex=null,wordItems=[],wordSerial=0;
+ // Shared photos keep the word id they were saved with, which may now be an alias.
+ function wordOf(id){
+  if(aliasWords!==words){
+   aliasWords=words;aliasIndex=new Map();
+   for(const w of words)for(const alias of Wordville.wordIds(w))if(!aliasIndex.has(alias))aliasIndex.set(alias,w);
+  }
+  return aliasIndex.get(id)||null;
+ }
+ function sharedPhotos(wordIds){
+  return shared.list(wordIds).map(item=>{
+   const w=wordOf(item.wordId);
+   return {...item,word:w?.word||item.wordId,meaning:w?.meaning||''};
+  });
+ }
  const albumDb=()=>{
   if(connection)return connection;
   connection=new Promise((resolve,reject)=>{
@@ -57,7 +82,40 @@
  const all=()=>query('readonly','all');
  const put=async item=>{const result=await query('readwrite','put',item);document.dispatchEvent(new Event('wordville-record-changed'));return result;};
  const del=async id=>{const result=await query('readwrite','delete',id);document.dispatchEvent(new Event('wordville-record-changed'));return result;};
- function revoked(urls){for(const url of urls)URL.revokeObjectURL(url);urls.length=0;}
+ // Shared photos download only when their card scrolls into view.
+ const lazyJobs=new WeakMap(),lazyWaiting=new Map();
+ const lazyObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
+  for(const entry of entries){
+   if(!entry.isIntersecting)continue;
+   lazyObserver.unobserve(entry.target);
+   const job=lazyJobs.get(entry.target);lazyJobs.delete(entry.target);
+   job?.();
+  }
+ },{rootMargin:'300px'}):null;
+ function revoked(urls){
+  for(const url of urls)URL.revokeObjectURL(url);urls.length=0;
+  const waiting=lazyWaiting.get(urls);
+  if(waiting){for(const img of waiting){lazyObserver?.unobserve(img);lazyJobs.delete(img);}waiting.clear();}
+ }
+ function lazyImage(img,item,urls,card){
+  card.classList.add('wv-photo-loading');
+  const load=async()=>{
+   lazyWaiting.get(urls)?.delete(img);
+   try{
+    const blob=await shared.blob(item);
+    if(!img.isConnected)return;
+    const src=URL.createObjectURL(blob);urls.push(src);img.src=src;
+   }catch{
+    if(!img.isConnected)return;
+    const failure=document.createElement('small');failure.className='wv-image-load-error';
+    failure.textContent='이미지를 불러오지 못했습니다. 인터넷 연결을 확인하세요.';
+    card.append(failure);
+   }finally{card.classList.remove('wv-photo-loading');}
+  };
+  if(!lazyObserver){load();return;}
+  if(!lazyWaiting.has(urls))lazyWaiting.set(urls,new Set());
+  lazyWaiting.get(urls).add(img);lazyJobs.set(img,load);lazyObserver.observe(img);
+ }
  function itemDate(item){
   if(!item.savedAt)return '';
   const date=new Date(item.savedAt);
@@ -89,14 +147,21 @@
  function photoCard(item,urls,action){
   const article=document.createElement('article');article.className='wv-photo-card';
   const button=document.createElement('button');button.type='button';button.className='wv-photo-choice';
-  const img=document.createElement('img');const src=URL.createObjectURL(item.blob);urls.push(src);
-  img.src=src;img.alt=item.word+' 기억 이미지';img.loading='lazy';button.append(img);
+  const img=document.createElement('img');
+  img.alt=item.word+' 기억 이미지';img.loading='lazy';
+  if(item.blob){const src=URL.createObjectURL(item.blob);urls.push(src);img.src=src;}
+  else lazyImage(img,item,urls,article);
+  button.append(img);
   button.addEventListener('click',()=>action(item));
   const description=document.createElement('div');description.className='wv-photo-meta';
   const word=document.createElement('strong');word.textContent=item.word;
   const date=document.createElement('small');date.textContent=itemDate(item)||'저장 날짜 미상';
   const source=document.createElement('small');source.textContent=item.source+(item.license?' · '+item.license:'');
   description.append(word,date,source);
+  if(sharedOn()&&!item.shared){
+   const only=document.createElement('small');only.className='wv-photo-device-only';
+   only.textContent='이 기기에만 있음';description.append(only);
+  }
   if(item.author){const credit=document.createElement('small');credit.textContent='업로더: '+item.author;description.append(credit);}
   article.append(button,description);
   const url=safeLink(item.sourceUrl);
@@ -104,41 +169,79 @@
   return article;
  }
  async function wordPhotos(w){
-  return (await all()).filter(x=>(x.ownerId === owner() || x.ownerId === '')&&x.wordId===w.id)
+  const local=(await all()).filter(x=>mine(x)&&x.wordId===w.id&&!hiddenLocally(x))
    .sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||''));
+  // Shared photos first: they are what every other device shows too.
+  return sharedOn()?[...sharedPhotos(Wordville.wordIds(w)),...local]:local;
+ }
+ function firstChoice(w,items){
+  if(!sharedOn())return items.find(x=>x.id===key(w))||items[0]||null;
+  return sharedModel.preferred(items.filter(x=>x.shared),items.filter(x=>!x.shared),key(w));
+ }
+ // A shared photo is read from this device's cache, or downloaded once.
+ async function display(w,item){
+  if(!item?.shared){showImage(item?.blob||null);return;}
+  showImage(null);
+  try{
+   const blob=await shared.blob(item);
+   if(current(w)&&selectedId===item.id)showImage(blob);
+  }catch(error){
+   if(current(w)&&selectedId===item.id)$('detail-status').textContent=error.message;
+  }
+ }
+ // Who may do what with the selected photo, and whether adding is offered.
+ function controls(w){
+  const on=sharedOn(),edit=canEdit(),locked=on&&!edit;
+  const selected=wordItems.find(x=>x.id===selectedId)||null;
+  $('remove-image').hidden=!selectedId||(!!selected?.shared&&!edit);
+  $('sync-image').hidden=!cloudUser||selectedId!==key(w)||(on&&edit);
+  $('wv-shared-publish-one').hidden=!(edit&&selected&&!selected.shared);
+  $('wv-memory-add').hidden=locked;
+  $('wv-memory-search-toggle').hidden=locked;
+  if(locked){
+   $('wv-memory-search-panel').hidden=true;
+   $('wv-memory-search-toggle').setAttribute('aria-expanded','false');
+  }
+  $('wv-shared-note').hidden=!on;
+  if(on)$('wv-shared-note').textContent=edit?
+   '공용 보관함 · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.':
+   '공용 보관함 · 모든 기기에서 같은 이미지를 봅니다. 추가·삭제는 관리자 계정만 할 수 있습니다.';
+  $('wv-shared-device-note').hidden=!on||!wordItems.some(x=>!x.shared);
+  $('wv-memory-local-caution').hidden=on;
  }
  async function showSelected(w,item){
   if(!current(w))return;
   selectedId=item?.id||null;
-  showImage(item?.blob||null);
   await renderWord(w);
+  await display(w,item);
+  if(current(w))controls(w);
  }
  async function renderWord(w){
   if(!current(w))return;
+  const serial=++wordSerial;
   const list=$('wv-memory-photo-list');revoked(wordUrls);list.replaceChildren();
-  const items=await wordPhotos(w);if(!current(w))return;
+  const items=await wordPhotos(w);if(!current(w)||serial!==wordSerial)return;
+  wordItems=items;
   $('wv-memory-count').textContent='저장된 기억 이미지 '+items.length+'장 · 최대 5MB/장';
   for(const item of items){
    const article=photoCard(item,wordUrls,async x=>{await showSelected(w,x);});
    if(item.id===selectedId)article.classList.add('wv-photo-selected');
    list.append(article);
   }
-  $('remove-image').hidden=!selectedId;
-  $('sync-image').hidden=!cloudUser||selectedId!==key(w);
+  controls(w);
  }
  async function mount(w,legacyBlob){
-  selectedId=null;queryResults=[];searchSerial++;revoked(wordUrls);
+  selectedId=null;wordItems=[];queryResults=[];searchSerial++;revoked(wordUrls);
   $('wv-memory-search-results').replaceChildren();
   $('wv-memory-search-panel').hidden=true;
   $('wv-memory-search-query').value=suggestImageQuery(w);
   $('wv-memory-search-status').textContent='';
   try{
+   await shared?.ready;
    await ensurePrimary(w,legacyBlob);
    if(!current(w))return;
-   const items=await wordPhotos(w);
-   selectedId=items.some(x=>x.id===key(w))?key(w):items[0]?.id||null;
-   showImage(items.find(x=>x.id===selectedId)?.blob||null);
-   await renderWord(w);
+   await showSelected(w,firstChoice(w,await wordPhotos(w)));
+   shared?.sync();
   }catch(error){
    if(current(w)){
     showImage(legacyBlob||null);
@@ -149,42 +252,125 @@
  function valid(file){
   return file&&types.has(file.type)&&file.size>0&&file.size<=maximum;
  }
+ async function addLocal(accepted,w,uploadOwner){
+  const acceptedRecords=[];
+  // Preserve pre-existing one-image saves before adding the new collection.
+  let original=null;
+  for(const alias of Wordville.wordIds(w)){
+   original=await imageAction('get',localImageKey(alias,uploadOwner));if(original)break;
+  }
+  if(original)await ensurePrimary(w,original);
+  for(const file of accepted){
+   if(owner()!==uploadOwner)throw new Error('로그인 계정이 변경되었습니다.');
+   const primary=!original;
+   const item=record(w,file,{source:file.source||'내 기기',sourceUrl:file.sourceUrl,license:file.license,author:file.author},primary?key(w):null);
+   if(primary){await imageAction('put',localImageKey(w.id,uploadOwner),file);original=file;}
+   await put(item);acceptedRecords.push(item);
+  }
+  return acceptedRecords;
+ }
  async function addFiles(files,w=active){
   if(!w||imageBusy)return;
   const selected=Array.from(files||[]);
   if(!selected.length)return;
+  if(sharedOn()&&!canEdit()){
+   $('detail-status').textContent='이미지 추가는 관리자 계정으로 로그인한 뒤 할 수 있습니다.';
+   $('image-input').value='';return;
+  }
   const invalid=selected.filter(file=>!valid(file));
   const accepted=selected.filter(valid);
   if(!accepted.length){$('detail-status').textContent='5MB 이하 PNG·JPG·WebP·GIF 이미지를 선택해 주세요.';return;}
-  const uploadOwner=owner(),acceptedRecords=[];
+  const uploadOwner=owner(),toShared=sharedOn();
   imageLock(true);
   $('detail-status').textContent=accepted.length+'장 저장 중…';
   try{
-   // Preserve pre-existing one-image saves before adding the new collection.
-   let original=null;
-   for(const alias of Wordville.wordIds(w)){
-    original=await imageAction('get',localImageKey(alias,uploadOwner));if(original)break;
+   let rest=accepted,reason='';
+   const published=[];
+   if(toShared){
+    rest=[];
+    let first=!(await wordPhotos(w)).length;
+    for(const file of accepted){
+     try{
+      const item=await shared.add(w,file,{source:file.source||'내 기기',sourceUrl:file.sourceUrl,license:file.license,author:file.author,primary:first});
+      if(item){published.push(item);first=false;}
+     }catch(error){rest.push(file);reason=error.message;}
+    }
    }
-   if(original)await ensurePrimary(w,original);
-   for(const file of accepted){
-    if(owner()!==uploadOwner)throw new Error('로그인 계정이 변경되었습니다.');
-    const primary=!original;
-    const item=record(w,file,{source:file.source||'내 기기',sourceUrl:file.sourceUrl,license:file.license,author:file.author},primary?key(w):null);
-    if(primary){await imageAction('put',localImageKey(w.id,uploadOwner),file);original=file;}
-    await put(item);acceptedRecords.push(item);
-   }
+   // An upload that fails (offline, for example) is kept on this device, not lost.
+   const acceptedRecords=rest.length?await addLocal(rest,w,uploadOwner):[];
    if(current(w)){
-    await showSelected(w,acceptedRecords[acceptedRecords.length-1]);
-    $('detail-status').textContent=acceptedRecords.length+'장 저장 완료'+(invalid.length?' · '+invalid.length+'장 제외(형식/용량)':'')+'. 기기에 저장했습니다.';
+    await showSelected(w,acceptedRecords[acceptedRecords.length-1]||published[published.length-1]||null);
+    const skipped=invalid.length?' · '+invalid.length+'장 제외(형식/용량)':'';
+    $('detail-status').textContent=!toShared?
+     acceptedRecords.length+'장 저장 완료'+skipped+'. 기기에 저장했습니다.':
+     !rest.length?
+      published.length+'장을 공용 보관함에 저장했습니다'+skipped+'. 모든 기기에서 보입니다.':
+      '공용 보관함 '+published.length+'장 저장'+skipped+' · '+rest.length+'장은 올리지 못해 이 기기에만 저장했습니다 ('+reason+'). 연결을 확인한 뒤 해당 이미지를 선택해 공용 보관함에 올려 주세요.';
    }
    await renderArchive();
   }catch(error){if(current(w))$('detail-status').textContent='이미지 저장 오류: '+error.message;}
   finally{imageLock(false);$('image-input').value='';}
  }
+ // Copies device photos to the shared library; the device originals stay.
+ async function publish(records,report){
+  let done=0,failed=0,skipped=0,reason='';
+  for(const item of records){
+   if(!canEdit())break;
+   const word=wordOf(item.wordId);
+   if(!word||!valid(item.blob)){skipped++;continue;}
+   try{
+    await shared.add(word,item.blob,{
+     savedAt:item.savedAt??null,source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author,
+     originId:item.id,primary:item.id.startsWith('legacy:')
+    });
+    done++;
+   }catch(error){
+    failed++;reason=error.message;
+    if(failed>=3&&!done)break;
+   }
+   report?.(done,records.length);
+  }
+  return {done,failed,skipped,reason};
+ }
+ // The device copy a shared photo was published from would otherwise come
+ // back as a "device only" photo right after the shared one is deleted.
+ async function forgetOriginal(w,item){
+  if(!item.originId)return;
+  const original=(await all()).find(x=>x.id===item.originId&&x.blob?.size===item.size);
+  if(!original)return;
+  const legacy=/^legacy:([^:]+):/.exec(original.id);
+  if(legacy){
+   const scope=legacy[1]==='local'?'':legacy[1];
+   if(scope&&scope===owner()&&cloud){
+    try{await cloud.storage.from(bucket).remove(Wordville.wordIds(w).map(alias=>cloudPath(alias,scope)));}catch{}
+   }
+   for(const alias of Wordville.wordIds(w)){
+    try{await imageAction('delete',localImageKey(alias,scope));}catch{}
+   }
+  }
+  await del(original.id);
+ }
+ async function removeShared(w,item){
+  if(!canEdit()){$('detail-status').textContent='공용 이미지는 관리자 계정만 삭제할 수 있습니다.';return;}
+  if(!confirm('공용 보관함에서 삭제하면 모든 기기에서 이 이미지가 사라집니다. 삭제할까요?'))return;
+  imageLock(true);
+  try{
+   await shared.remove(item);
+   await forgetOriginal(w,item);
+   if(current(w)){
+    await showSelected(w,firstChoice(w,await wordPhotos(w)));
+    $('detail-status').textContent='공용 보관함에서 삭제했습니다. 모든 기기에서 사라집니다.';
+   }
+   await renderArchive();
+  }catch(error){if(current(w))$('detail-status').textContent=error.message;}
+  finally{imageLock(false);}
+ }
  async function removeCurrent(w=active){
   if(!w||imageBusy)return;
   const id=selectedId,wasPrimary=id===key(w);
   if(!id&&$('memory-image').hidden)return;
+  const picked=wordItems.find(x=>x.id===id);
+  if(picked?.shared){await removeShared(w,picked);return;}
   imageLock(true);
   try{
    if(wasPrimary||!id){
@@ -198,9 +384,7 @@
    if(id)await del(id);
    if(current(w)){
     const items=await wordPhotos(w);
-    const next=items[0]||null;selectedId=next?.id||null;
-    showImage(next?.blob||null);
-    await renderWord(w);
+    await showSelected(w,items[0]||null);
     $('detail-status').textContent='선택한 기억 이미지를 삭제했습니다.';
    }
    await renderArchive();
@@ -237,9 +421,15 @@
   const previous=selection.value||'all';
   revoked(archiveUrls);destination.replaceChildren();
   let items;
-  try{await discoverLegacy();items=(await all()).filter(x=>(x.ownerId === owner() || x.ownerId === ''));}
+  try{
+   await shared?.ready;await discoverLegacy();
+   items=(await all()).filter(x=>mine(x)&&!hiddenLocally(x));
+   if(sharedOn())items=[...sharedPhotos(),...items];
+  }
   catch(e){$('wv-gallery-total').textContent='보관함을 열지 못했습니다: '+e.message;return;}
   if(serial!==archiveSerial)return;
+  $('wv-gallery-shared-note').hidden=!sharedOn();
+  shared?.sync();
   items.sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||''));
   const dates=[...new Set(items.map(itemDate))].filter(Boolean).sort().reverse();
   selection.replaceChildren(new Option('전체 날짜','all'),...dates.map(d=>new Option(d,d)));
@@ -254,7 +444,7 @@
    const title=document.createElement('h3');title.textContent=day+' · '+photos.length+'장';
    const grid=document.createElement('div');grid.className='wv-memory-grid';
    for(const item of photos)grid.append(photoCard(item,archiveUrls,async photo=>{
-    const word=words.find(w=>w.id===photo.wordId);
+    const word=photo.shared?wordOf(photo.wordId):words.find(w=>w.id===photo.wordId);
     if(!word){$('wv-gallery-total').textContent='현재 단어장에 없는 이미지입니다.';return;}
     await openWord(word);
     if(current(word)){const candidate=(await wordPhotos(word)).find(x=>x.id===photo.id);if(candidate)await showSelected(word,candidate);}
@@ -732,15 +922,83 @@
   $('search')?.focus({preventScroll:true});
  });
  $('wv-gallery-date').addEventListener('change',renderArchive);
- $('wv-gallery-refresh').addEventListener('click',renderArchive);
+ // Refresh also asks the server for the latest shared list right away.
+ $('wv-gallery-refresh').addEventListener('click',()=>{shared?.sync(true);renderArchive();});
  function clear(){
-  searchSerial++;imageSearchController?.abort();selectedId=null;queryResults=[];searchPage=0;
+  searchSerial++;imageSearchController?.abort();selectedId=null;wordItems=[];queryResults=[];searchPage=0;
   revoked(wordUrls);
   $('wv-memory-photo-list').replaceChildren();
   $('wv-memory-search-results').replaceChildren();
  }
+
+ // Shared library: account panel summary and the administrator's publish buttons.
+ const publishOne=$('wv-shared-publish-one'),publishAll=$('wv-shared-publish-all');
+ const sharedState=$('wv-shared-state'),sharedMessage=$('wv-shared-message');
+ function describeAccount(){
+  const on=sharedOn(),edit=canEdit();
+  sharedState.hidden=!on;publishAll.hidden=!edit;$('wv-cloud-intro').hidden=on;
+  if(!on)return;
+  sharedState.textContent='공용 이미지 '+shared.count+'장 · 모든 기기에서 로그인 없이 같은 이미지를 봅니다.';
+  $('cloud-status').textContent=edit?'관리자 로그인됨 · 공용 이미지 편집':cloudUser?'로그인됨 · 공용 이미지 보기':'로그인 전 · 공용 이미지 보기';
+  if(cloudUser)$('cloud-user').textContent=cloudUser.email+(edit?
+   ' · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.':
+   ' · 공용 이미지는 보기만 할 수 있습니다.');
+ }
+ publishOne.addEventListener('click',async()=>{
+  const w=active,item=wordItems.find(x=>x.id===selectedId);
+  if(!w||!item||item.shared||imageBusy||!canEdit())return;
+  imageLock(true);publishOne.disabled=true;
+  $('detail-status').textContent='공용 보관함에 올리는 중…';
+  try{
+   const result=await publish([item]);
+   if(current(w)){
+    if(result.done){
+     const copy=(await wordPhotos(w)).find(x=>x.shared&&x.originId===item.id);
+     await showSelected(w,copy||firstChoice(w,await wordPhotos(w)));
+     $('detail-status').textContent='공용 보관함에 올렸습니다. 모든 기기에서 보입니다.';
+    }else $('detail-status').textContent='공용 보관함에 올리지 못했습니다'+(result.reason?': '+result.reason:'.');
+   }
+   await renderArchive();
+  }catch(error){if(current(w))$('detail-status').textContent=error.message;}
+  finally{imageLock(false);publishOne.disabled=false;}
+ });
+ publishAll.addEventListener('click',async()=>{
+  if(!canEdit()||imageBusy)return;
+  publishAll.disabled=true;
+  try{
+   sharedMessage.textContent='이 기기의 이미지를 확인하는 중…';
+   await discoverLegacy();
+   const records=(await all()).filter(x=>mine(x)&&!shared.isPublished(x));
+   if(!records.length){sharedMessage.textContent='공용 보관함에 올릴 새 이미지가 없습니다.';return;}
+   const result=await publish(records,(done,total)=>{sharedMessage.textContent=done+' / '+total+'장 올리는 중…';});
+   sharedMessage.textContent='공용 보관함에 '+result.done+'장을 올렸습니다.'+
+    (result.failed?' '+result.failed+'장은 올리지 못했습니다'+(result.reason?' ('+result.reason+')':'')+'. 버튼을 다시 눌러 주세요.':'')+
+    (result.skipped?' 현재 단어장에 없거나 형식이 맞지 않는 '+result.skipped+'장은 제외했습니다.':'')+
+    ' 이 기기의 원본은 그대로 유지됩니다.';
+   await renderArchive();
+  }catch(error){sharedMessage.textContent='공용 보관함에 올리지 못했습니다: '+error.message;}
+  finally{publishAll.disabled=false;}
+ });
+ document.addEventListener('wordville-auth',describeAccount);
+ // The shared list or this account's rights changed: repaint what is on screen.
+ document.addEventListener('wordville-shared-changed',async()=>{
+  describeAccount();
+  const w=active;
+  if(w&&current(w)&&!imageBusy){
+   const items=await wordPhotos(w);
+   if(current(w)&&!imageBusy){
+    if(selectedId&&items.some(x=>x.id===selectedId))await renderWord(w);
+    else await showSelected(w,firstChoice(w,items));
+   }
+  }
+  if(!$('wv-gallery-view').hidden)await renderArchive();
+ });
+ describeAccount();
+
  globalThis.WordvilleGallery={mount,addFiles,removeCurrent,clear,renderArchive,
-  isPrimarySelected:()=>!!active&&selectedId===key(active),
+  // The private single-image sync button is not offered to an administrator,
+  // whose images go to the shared library instead.
+  isPrimarySelected:()=>!!active&&selectedId===key(active)&&!(sharedOn()&&canEdit()),
   get selectedId(){return selectedId;},
   getAll:all};
 })();
