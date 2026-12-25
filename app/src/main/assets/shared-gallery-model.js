@@ -4,6 +4,7 @@
  const EXTENSIONS={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'};
  const MAX_BYTES=5*1024*1024;
  const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ const SHA256=/^[0-9a-f]{64}$/;
  const text=(value,limit)=>typeof value==='string'?value.slice(0,limit):'';
  const isDate=value=>typeof value==='string'&&Number.isFinite(Date.parse(value));
  // "My device" describes the uploader's device, so other devices show the
@@ -33,7 +34,8 @@
    savedAt:isDate(row.saved_at)?new Date(row.saved_at).toISOString():null,
    source:sharedSource(row.source)||SHARED_SOURCE,sourceUrl:text(row.source_url,2000),
    license:text(row.license,200),author:text(row.author,200),
-   primary:row.is_primary===true,originId:text(row.origin_id,400)
+   primary:row.is_primary===true,originId:text(row.origin_id,400),
+   checksum:SHA256.test(row.checksum)?row.checksum:'',deleted:!!row.deleted_at
   };
  }
  // Newest first, photos without a known date last, and a stable order for ties.
@@ -48,12 +50,15 @@
   }
   return order(items);
  }
- const same=(a,b)=>a.length===b.length&&a.every((item,i)=>item.id===b[i].id);
+ const same=(a,b)=>a.length===b.length&&a.every((item,i)=>item.id===b[i].id&&item.deleted===b[i].deleted);
  function forWord(items,wordIds){
   const wanted=new Set(wordIds);
   return items.filter(item=>wanted.has(item.wordId));
  }
+ // The same picture of the same word, whichever device it came from.
+ const twin=(items,wordId,checksum)=>checksum?items.find(item=>item.wordId===wordId&&item.checksum===checksum)||null:null;
  // A device photo that was already copied to the shared library is shown once.
+ // Deleted photos count too, so that a leftover device copy does not come back.
  function isPublished(items,record){
   const size=record?.blob?.size;
   if(typeof record?.id!=='string'||!record.id||!Number.isInteger(size))return false;
@@ -73,10 +78,11 @@
    id,word_id:wordId,object_path:objectPath(id,file.type),mime_type:file.type,byte_size:file.size,
    saved_at:savedAt,source:sharedSource(meta.source),source_url:text(meta.sourceUrl,2000),
    license:text(meta.license,200),author:text(meta.author,200),
-   is_primary:meta.primary===true,origin_id:text(meta.originId,400)||null
+   is_primary:meta.primary===true,origin_id:text(meta.originId,400)||null,
+   checksum:SHA256.test(meta.checksum)?meta.checksum:null
   };
  }
- const api={EXTENSIONS,MAX_BYTES,validFile,objectPath,normalize,order,index,same,forWord,isPublished,preferred,insertRow};
+ const api={EXTENSIONS,MAX_BYTES,validFile,objectPath,normalize,order,index,same,forWord,twin,isPublished,preferred,insertRow};
  root.WordvilleSharedModel=api;
  if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof globalThis!=='undefined'?globalThis:this);

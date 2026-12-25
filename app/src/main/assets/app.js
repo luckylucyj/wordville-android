@@ -43,6 +43,8 @@ const wordViewKey='wordville.word-tab.view.v1';
 // Save only display preferences here. XP, review answers, and saved memory
 // images remain under their existing independent storage keys.
 function rememberWordView(){
+ // Records from another device were just written; the reload must not undo them.
+ if(globalThis.WordvilleRestoring)return;
  if(!words.length)return;
  const snapshot={
   version:1,

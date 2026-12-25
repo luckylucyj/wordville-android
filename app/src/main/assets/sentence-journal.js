@@ -183,7 +183,7 @@
   label.before(row);slotData[key]={day,search,target,dayName,searchName};
   day.addEventListener('change',()=>{
    savedDays[key]=day.value;
-   try{localStorage.setItem(DAY_KEY,JSON.stringify(savedDays));}catch{}
+   try{localStorage.setItem(DAY_KEY,JSON.stringify(savedDays));document.dispatchEvent(new Event('wordville-record-changed'));}catch{}
    refreshCombo(key);
   });
   search.addEventListener('input',()=>refreshCombo(key));
