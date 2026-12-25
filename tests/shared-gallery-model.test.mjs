@@ -70,6 +70,23 @@ test('a device photo already copied to the shared library is shown once',()=>{
  assert.equal(M.isPublished(M.index([row()]),{id:'legacy:local:voca-resume',blob:{size:68}}),false);
 });
 
+test('deleted photos are remembered, so a leftover device copy does not come back',()=>{
+ const gone=M.index([row({origin_id:'photo:local:voca-resume:2',deleted_at:'2026-12-24T00:00:00+00:00'})]);
+ assert.equal(gone[0].deleted,true);
+ assert.equal(M.isPublished(gone,{id:'photo:local:voca-resume:2',blob:{size:68}}),true);
+ assert.equal(M.same(gone,M.index([row({origin_id:'photo:local:voca-resume:2'})])),false,'deleting is a change of the list');
+});
+
+test('the same picture is recognised per word, whatever its id',()=>{
+ const sum='a'.repeat(64),items=M.index([row({checksum:sum})]);
+ assert.equal(M.twin(items,'voca-resume',sum),items[0]);
+ assert.equal(M.twin(items,'voca-other',sum),null);
+ assert.equal(M.twin(items,'voca-resume','b'.repeat(64)),null);
+ assert.equal(M.twin(M.index([row({checksum:'not-a-checksum'})]),'voca-resume',''),null);
+ assert.equal(M.insertRow(ID,'voca-resume',{type:'image/png',size:1},{checksum:sum}).checksum,sum);
+ assert.equal(M.insertRow(ID,'voca-resume',{type:'image/png',size:1},{checksum:'x'}).checksum,null);
+});
+
 test('a word card opens with the shared primary photo before device photos',()=>{
  const a={id:'shared:a',primary:false},b={id:'shared:b',primary:true};
  const local=[{id:'photo:1'},{id:'legacy:local:w'}];
