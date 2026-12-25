@@ -5,6 +5,9 @@ const assert=require('node:assert/strict');
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined,args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:390,height:844}});
  const exceptions=[];page.on('pageerror',err=>exceptions.push(err.message));
+ // This test covers the device-only album; tests/shared-gallery-browser.cjs covers
+ // the shared library. Keep it independent of what the live server contains.
+ await page.route('**/rest/v1/wordville_shared_photos*',route=>route.abort());
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
  try{
   await page.goto('http://127.0.0.1:4173');
