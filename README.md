@@ -168,7 +168,15 @@ APK는 Actions 실행의 `wordville-android-apk`에서 받을 수 있습니다.
 - fair에 섞인 PDF 164쪽의 fall을 분리했습니다. fair의 실제 Day 9 / PDF 166쪽 연결은 유지합니다.
 - 재현: `git show 080d91c:app/src/main/assets/words.json > /tmp/wordville-before-audit.json` 후 `python3 scripts/vocabulary-audit/apply.py /tmp/wordville-before-audit.json`.
 
-## 검수 APK 서명과 설치
+## Wordville 2 APK 서명과 설치 (2026-12)
+
+이전 서명 키가 GitHub 캐시에서 사라져 `…vocabulary.safeinstall` 앱(2.10.3.659 이하)을 더는 업데이트할 수 없습니다. 새 APK는 새 키와 `com.wordville.app.village.vocabulary.stable` / “Wordville 2”로 별도 설치되며, 이전 앱과 그 기록은 그대로 남습니다.
+
+- 서명 키는 저장소 비밀 값 `WORDVILLE_KEYSTORE_BASE64`(키 파일을 Base64로 바꾼 한 줄)에서만 읽습니다. 값이 없거나 인증서 지문이 다르면 빌드를 멈추며, 새 키를 자동으로 만들지 않습니다.
+- 키 원본은 소유자가 따로 보관합니다. 저장소, 이슈, 빌드 결과물에 올리지 않습니다. 원본과 비밀 값을 모두 잃으면 앱을 다시 업데이트할 수 없습니다.
+- 기록 옮기기: 이전 앱에서 로그인해 백업한 뒤 Wordville 2에서 같은 계정으로 로그인합니다. 확인하기 전에는 이전 앱을 삭제하지 마세요.
+
+## 검수 APK 서명과 설치 (1.2.1 당시 기록)
 
 1.2.0 빌드의 서명 캐시 경로에 키 파일이 존재하지 않아 서명 키를 복구할 수 없었습니다. 1.2.1 검수 APK는 `com.wordville.app.village.vocabulary.reviewed` / “Wordville 검수 단어장”으로 별도 설치되며 이전 앱과 그 기록을 유지합니다. 새 빌드는 명시적인 키 경로를 사용하며, 키 캐시와 공개키로 암호화한 복구용 백업을 생성합니다. 개인키와 복호화된 서명 키는 저장소에 포함하지 않습니다. 로컬 빌드에는 `WORDVILLE_KEYSTORE`에 해당 키 파일 경로를 지정합니다.
 
