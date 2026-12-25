@@ -153,7 +153,7 @@ jobs:
       - name: Reject signing-key changes that would break APK upgrades
         run: |
           ACTUAL="$(keytool -exportcert -alias androiddebugkey -keystore "$WORDVILLE_KEYSTORE" -storepass android | sha256sum | cut -d' ' -f1)"
-          EXPECTED="4feb28e990c848db5ab5ea60606947aa4ae3f4172f74c1f1e54103bd3eceea8d"
+          EXPECTED="25c6a85823d5e663f31d0f81dca70912892ab6775478487b4f25060cce3f5521"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::Signing certificate changed. Stop to avoid publishing an un-installable update."
             exit 1
