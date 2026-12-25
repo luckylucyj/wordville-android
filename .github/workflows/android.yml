@@ -138,45 +138,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      # The key lives in the repository secret WORDVILLE_KEYSTORE_BASE64. Never generate a
+      # replacement here: an APK signed with another key cannot update installed copies.
       - name: Restore stable Wordville signing key
-        id: signing-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.WORDVILLE_KEYSTORE }}
-          key: wordville-safeinstall-signing-v1
-      - name: Prepare persistent signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WORDVILLE_KEYSTORE_BASE64 }}
         run: |
-          mkdir -p "$(dirname "$WORDVILLE_KEYSTORE")"
-          if [ ! -f "$WORDVILLE_KEYSTORE" ]; then
-            keytool -genkeypair -keystore "$WORDVILLE_KEYSTORE" -storetype PKCS12 -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=Wordville Reviewed, O=Wordville, C=KR"
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Repository secret WORDVILLE_KEYSTORE_BASE64 is missing. Add the contents of github-secret.txt under Settings > Secrets and variables > Actions."
+            exit 1
           fi
+          mkdir -p "$(dirname "$WORDVILLE_KEYSTORE")"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$WORDVILLE_KEYSTORE"
       - name: Reject signing-key changes that would break APK upgrades
         run: |
           ACTUAL="$(keytool -exportcert -alias androiddebugkey -keystore "$WORDVILLE_KEYSTORE" -storepass android | sha256sum | cut -d' ' -f1)"
-          EXPECTED="b6b22288413579b584c10f2c6da61548327aa7747e8d1e96e49a52286adf4470"
+          EXPECTED="25c6a85823d5e663f31d0f81dca70912892ab6775478487b4f25060cce3f5521"
           if [ "$ACTUAL" != "$EXPECTED" ]; then
             echo "::error::Signing certificate changed. Stop to avoid publishing an un-installable update."
             exit 1
           fi
-      - name: Cache signing key before any later tests can fail
-        if: steps.signing-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.WORDVILLE_KEYSTORE }}
-          key: wordville-safeinstall-signing-v1
-      - name: Encrypt signing-key recovery backup
-        run: |
-          mkdir -p "$RUNNER_TEMP/wordville-signing-backup"
-          openssl rand -hex 32 > "$RUNNER_TEMP/signing-backup-password"
-          openssl enc -aes-256-cbc -pbkdf2 -salt -in "$WORDVILLE_KEYSTORE" -out "$RUNNER_TEMP/wordville-signing-backup/keystore.enc" -pass file:"$RUNNER_TEMP/signing-backup-password"
-          openssl pkeyutl -encrypt -pubin -inkey scripts/build-signing-public.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -in "$RUNNER_TEMP/signing-backup-password" -out "$RUNNER_TEMP/wordville-signing-backup/password.enc"
-          rm "$RUNNER_TEMP/signing-backup-password"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wordville-signing-recovery-encrypted
-          path: ${{ runner.temp }}/wordville-signing-backup/
-          retention-days: 7
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -198,7 +179,7 @@ jobs:
           echo "$INFO"
           [[ "$INFO" == *"versionCode='$EXPECTED_CODE'"* ]]
           [[ "$INFO" == *"versionName='$EXPECTED_NAME'"* ]]
-          [[ "$INFO" == *"name='com.wordville.app.village.vocabulary.safeinstall'"* ]]
+          [[ "$INFO" == *"name='com.wordville.app.village.vocabulary.stable'"* ]]
       - name: Name APK
         run: cp app/build/outputs/apk/debug/app-debug.apk wordville-debug.apk
       - uses: actions/upload-artifact@v4
@@ -251,7 +232,7 @@ jobs:
           script: |
             adb install smoke/debug/app-debug.apk
             adb install smoke/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w com.wordville.app.village.vocabulary.safeinstall.test/androidx.test.runner.AndroidJUnitRunner > android-test-result.txt
+            adb shell am instrument -w com.wordville.app.village.vocabulary.stable.test/androidx.test.runner.AndroidJUnitRunner > android-test-result.txt
             cat android-test-result.txt
             grep -Eq 'OK \([0-9]+ tests?\)' android-test-result.txt
             bash scripts/verify-emulator-screenshot.sh
@@ -298,6 +279,6 @@ jobs:
             gh release create "$TAG" "$ASSET" --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "Wordville 2.10.3.${GITHUB_RUN_NUMBER} (versionCode ${CODE})" \
-              --notes "Standalone signed APK (versionCode ${CODE}). Install over an existing versionCode 19 or lower without uninstalling, provided the Android package ID and signing certificate are unchanged. New releases are published automatically for Obtainium. Local study data should remain when updating in place. If installation fails, do not uninstall the existing app; check signing and backups." \
+              --notes "Standalone signed APK (versionCode ${CODE}). Since December 2026 Wordville uses a new signing key and package ID, so this app installs next to Wordville 2.10.3.659 and older instead of updating it. Do not uninstall the older app before its records have been moved (back up to the account there, then sign in here). Later releases update this app in place. In Obtainium, add this repository again as a new app." \
               --latest
           fi
