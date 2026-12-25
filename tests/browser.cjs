@@ -2,6 +2,14 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 (async () => {
  const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME_PATH||undefined,args:['--no-sandbox']});
+ // These pages cover the device-only album; tests/shared-gallery-browser.cjs covers
+ // the shared library. Keep them independent of what the live server contains.
+ const openPage=browser.newPage.bind(browser);
+ browser.newPage=async options=>{
+  const opened=await openPage(options);
+  await opened.route('**/rest/v1/wordville_shared_photos*',route=>route.abort());
+  return opened;
+ };
  try {
   const page=await browser.newPage({viewport:{width:390,height:844}});
   const errors=[];page.on('pageerror',e=>errors.push(e.message));

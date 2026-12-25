@@ -414,7 +414,18 @@ const lines=[
 ["비슷한 단어와 의미가 섞임","Mixed up with similar words","与相似单词混淆","似た単語と混同する"],
 ["뜻의 개념 자체가 이해되지 않음","Meaning itself not understood","不理解意思本身","意味そのものが理解できない"],
 ["번역은 알지만 쓰임이 와닿지 않음","Know the translation but not the usage","知道翻译但不了解用法","訳は分かるが使い方が分からない"],
-["지금은 뜻을 스스로 떠올릴 수 있음","Can recall the meaning now","现在可以自行回忆释义","今は意味を思い出せる"]
+["지금은 뜻을 스스로 떠올릴 수 있음","Can recall the meaning now","现在可以自行回忆释义","今は意味を思い出せる"],
+["이 기기에만 있음","Only on this device","仅在此设备","この端末のみ"],
+["공용 이미지","Shared image","共享图片","共有画像"],
+["이 이미지를 공용 보관함에 올리기","Add this image to the shared library","将此图片添加到共享图库","この画像を共有ライブラリに追加"],
+["이 기기의 이미지를 공용 보관함에 올리기","Add this device's images to the shared library","将此设备的图片添加到共享图库","この端末の画像を共有ライブラリに追加"],
+["공용 보관함 · 모든 기기에서 같은 이미지를 봅니다. 추가·삭제는 관리자 계정만 할 수 있습니다.","Shared library · Every device shows the same images. Only an administrator account can add or delete.","共享图库 · 所有设备显示相同的图片。只有管理员账号可以添加或删除。","共有ライブラリ・すべての端末で同じ画像を表示します。追加・削除は管理者アカウントのみ可能です。"],
+["공용 보관함 · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.","Shared library · Administrator account. Images you add or delete change on every device.","共享图库 · 管理员账号。您添加或删除的图片会同步到所有设备。","共有ライブラリ・管理者アカウントです。追加・削除した画像はすべての端末に反映されます。"],
+["‘이 기기에만 있음’ 이미지는 이 기기에서만 보입니다. 관리자가 공용 보관함에 올리면 모든 기기에서 보입니다.","Images marked “Only on this device” are visible here only. They appear on every device once an administrator adds them to the shared library.","标有“仅在此设备”的图片只在此设备显示。管理员将其添加到共享图库后，所有设备都能看到。","「この端末のみ」の画像はこの端末でのみ表示されます。管理者が共有ライブラリに追加すると、すべての端末で表示されます。"],
+["공용 보관함 이미지는 모든 기기에서 로그인 없이 같이 보입니다. ‘이 기기에만 있음’ 이미지는 관리자가 공용 보관함에 올려야 다른 기기에서도 보입니다.","Shared library images appear on every device without signing in. Images marked “Only on this device” appear elsewhere only after an administrator adds them to the shared library.","共享图库的图片无需登录即可在所有设备上显示。标有“仅在此设备”的图片需由管理员添加到共享图库后，其他设备才能看到。","共有ライブラリの画像は、ログインなしですべての端末に表示されます。「この端末のみ」の画像は、管理者が共有ライブラリに追加すると他の端末にも表示されます。"],
+["로그인 전 · 공용 이미지 보기","Signed out · Viewing shared images","未登录 · 查看共享图片","未ログイン・共有画像を表示"],
+["로그인됨 · 공용 이미지 보기","Signed in · Viewing shared images","已登录 · 查看共享图片","ログイン済み・共有画像を表示"],
+["관리자 로그인됨 · 공용 이미지 편집","Administrator signed in · Editing shared images","管理员已登录 · 编辑共享图片","管理者ログイン済み・共有画像を編集"]
 ];
 const dictionary=new Map();
 for(const row of lines){
@@ -435,6 +446,7 @@ const patterns=[
  [/^(\d+) \/ (\d+)곳$/,m=>({en:m[1]+' / '+m[2]+' places','zh-CN':m[1]+' / '+m[2]+' 个地点',ja:m[1]+' / '+m[2]+' か所'})],
  [/^영어 대화 예시 (\d+)개 펼치기$/,m=>({en:'Show '+m[1]+' English dialogue examples','zh-CN':'展开 '+m[1]+' 个英语对话示例',ja:'英会話例 '+m[1]+' 件を開く'})],
  [/^검색 결과 (\d+)개 · PDF 수록 순서 · 한 페이지 60개$/,m=>({en:m[1]+' results · PDF order · 60 per page','zh-CN':m[1]+' 个结果 · PDF顺序 · 每页60个',ja:'検索結果 '+m[1]+' 件・PDF順・1ページ60語'})],
+ [/^공용 이미지 (\d+)장 · 모든 기기에서 로그인 없이 같은 이미지를 봅니다\.$/,m=>({en:m[1]+' shared images · Every device shows the same images without signing in.','zh-CN':'共享图片 '+m[1]+' 张 · 所有设备无需登录即可看到相同的图片。',ja:'共有画像 '+m[1]+' 枚・すべての端末でログインなしに同じ画像を表示します。'})],
  [/^저장된 기억 이미지 (\d+)장 · 최대 5MB\/장$/,m=>({en:m[1]+' saved memory images · Up to 5 MB each','zh-CN':'已保存 '+m[1]+' 张记忆图片 · 每张最多5MB',ja:'保存済み画像 '+m[1]+' 枚・各5MBまで'})],
  [/^(\d+) \/ (\d+) 쪽$/,m=>({en:'Page '+m[1]+' / '+m[2],'zh-CN':'第 '+m[1]+' / '+m[2]+' 页',ja:m[1]+' / '+m[2]+' ページ'})],
  [/^PDF 원본 (\d+)쪽 단어만 표시 중$/,m=>({en:'Showing words on original PDF page '+m[1],'zh-CN':'仅显示原 PDF 第 '+m[1]+' 页的单词',ja:'元の PDF '+m[1]+' ページの単語を表示中'})],
