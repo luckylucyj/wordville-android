@@ -1,17 +1,20 @@
 /* Durable Wordville backup across app uninstall/reinstall.
  * Logged-in owner-only Supabase Storage. Legacy IndexedDB/localStorage is never
  * dropped or restructured by backup. Cloud snapshot published LAST.
+ * When another device has backed up in the meantime, both sides are combined
+ * (record-merge-model.js) instead of refusing or overwriting.
  */
 (() => {
  'use strict';
  const $=id=>document.getElementById(id);
  const BUCKET='wordville-backups', MANIFEST='snapshot.json';
  const LEARNING='wordville.rebuilt.v1',WORD_TAB='wordville.word-tab.view.v1';
- const VISIBLE_FIELDS=['wordville.rebuilt.v1','wordville.word-tab.view.v1','wordville.last-learning-tab.v1','wordville:resident-schedules:v1','wordville.sentences.v1','wordville.resident-social.v1','wordville.board.pins.v1','wordville.solo-learning.v1','wordville_room_v1','wordville.canvas.queue.v1'];
+ const VISIBLE_FIELDS=['wordville.rebuilt.v1','wordville.word-tab.view.v1','wordville.last-learning-tab.v1','wordville:resident-schedules:v1','wordville.sentences.v1','wordville.resident-social.v1','wordville.board.pins.v1','wordville.solo-learning.v1','wordville_room_v1','wordville.canvas.queue.v1','wordville.ui-language.v1','wordville.combine-days.v1'];
  const MAX_IMAGE=5*1024*1024;
  const ALLOWED=new Set(['image/png','image/jpeg','image/webp','image/gif']);
- const client=globalThis.WordvilleCloud;
- let ownerId='',busy=false,initialized=false,remote=null,remoteVersion='',timer=null,revision=0,muted=false,sessionToken=0,dirty=false,conflict=false;
+ const client=globalThis.WordvilleCloud,M=globalThis.WordvilleRecordMerge,N=globalThis.WordvilleNoteModel;
+ const STATE_DB='wordville-record-sync-v1',EMPTY=Object.freeze({learning:{},entries:[],events:[],deleted:{}});
+ let ownerId='',busy=false,initialized=false,remote=null,remoteVersion='',timer=null,revision=0,muted=false,sessionToken=0,dirty=false,touched=false,missing=0;
  const message=$('wv-backup-message'),status=$('wv-backup-state'),backupButton=$('wv-backup-now'),restoreButton=$('wv-restore-now'),exportButton=$('wv-export-file'),importButton=$('wv-import-file'),importInput=$('wv-import-input');
  const storage=()=>client.storage.from(BUCKET);
  const say=text=>{message.textContent=text;};
@@ -32,7 +35,7 @@
    const req=version?indexedDB.open(name,version):indexedDB.open(name);
    req.onupgradeneeded=()=>{
     // Only create known stores; never delete or rewrite older data.
-    for(const [store,option] of (name==='wordville-memory'?[['images',undefined]]:name==='wordville-memory-album-v1'?[['photos',{keyPath:'id'}]]:[['entries',{keyPath:'key'}],['status-history',{keyPath:'id',autoIncrement:true}]])){
+    for(const [store,option] of (name===STATE_DB?[['state',undefined],['safety',{autoIncrement:true}]]:name==='wordville-memory'?[['images',undefined]]:name==='wordville-memory-album-v1'?[['photos',{keyPath:'id'}]]:[['entries',{keyPath:'key'}],['status-history',{keyPath:'id',autoIncrement:true}]])){
      if(!req.result.objectStoreNames.contains(store))req.result.createObjectStore(store,option);
     }
    };
@@ -61,7 +64,7 @@
    tx.onabort=()=>reject(tx.error||new Error('복원이 중단되었습니다.'));
   });
  }
- async function deviceSnapshot(){
+ async function deviceSnapshot(withPhotos=true){
   const learning={};
   for(const k of VISIBLE_FIELDS)learning[k]=getLocal(k);
   // Last view is stored in both WebView and Android native preferences.
@@ -71,7 +74,7 @@
   const albumDb=await openDb('wordville-memory-album-v1',1);
   try{
    const [entries,events,legacyKeys,allPhotos]=await Promise.all([
-    readStore(notesDb,'entries'),readStore(notesDb,'status-history'),readStore(memoryDb,'images','getAllKeys'),readStore(albumDb,'photos')
+    readStore(notesDb,'entries'),readStore(notesDb,'status-history'),withPhotos?readStore(memoryDb,'images','getAllKeys'):[],withPhotos?readStore(albumDb,'photos'):[]
    ]);
    const photos=allPhotos.filter(item=>item.ownerId===''||item.ownerId===ownerId);
    const legacyImages=[];
@@ -94,11 +97,122 @@
    const parsed=JSON.parse(raw);
    learning=parsed.xp>0||parsed.coins>0||Object.keys(parsed.reviews).length>0||parsed.concepts.length>0;
   }
-  return learning||!!s.entries.length||!!s.events.length||!!s.photos.length||!!s.legacyImages.length||!!s.learning['wordville.sentences.v1']?.length||!!s.learning['wordville.resident-social.v1']?.length;
+  return learning||!!s.entries.length||!!s.events.length||!!s.photos.length||!!s.legacyImages.length||!!s.learning['wordville.sentences.v1']?.length||M.usedSocial(s.learning['wordville.resident-social.v1']);
  }
+ // What this device and a server last agreed on, per server ('shared' or 'account:<id>').
+ async function withState(store,mode,work){
+  const db=await openDb(STATE_DB,1);
+  try{
+   return await new Promise((resolve,reject)=>{
+    const tx=db.transaction(store,mode);let result;
+    work(tx.objectStore(store),value=>{result=value;});
+    tx.oncomplete=()=>resolve(result);
+    tx.onerror=tx.onabort=()=>reject(tx.error||new Error('동기화 상태를 저장하지 못했습니다.'));
+   });
+  }finally{db.close();}
+ }
+ const readState=key=>withState('state','readonly',(store,done)=>{const r=store.get(key);r.onsuccess=()=>done(r.result||null);});
+ const writeState=(key,value)=>withState('state','readwrite',store=>{store.put(value,key);});
+ async function deviceId(){
+  let id=await readState('device');
+  if(typeof id!=='string'){id=crypto.randomUUID();await writeState('device',id);}
+  return id;
+ }
+ // Every save carries this device's id and a new number. If the answer to a save
+ // never arrived (the app was closed), the number on the server tells whether it
+ // was stored, so the same progress is not counted a second time.
+ const signed=(doc,previous,id,number)=>{
+  const others=Object.entries(previous?.pushes||{}).filter(([key,push])=>key!==id&&safeISO(push?.at)).sort((a,b)=>Date.parse(b[1].at)-Date.parse(a[1].at)).slice(0,30);
+  return {...doc,pushes:{...Object.fromEntries(others),[id]:{id:number,at:new Date().toISOString()}}};
+ };
+ // Written together with another device's records: if the app was closed before
+ // that was noted down as "agreed", this tells that they did arrive here.
+ const APPLIED='wordville.sync.applied.v1';
+ function agreedRecords(saved,remoteDoc,id){
+  if(saved?.applying&&saved.applying.id===getLocal(APPLIED))return saved.applying;
+  if(saved?.sent&&remoteDoc?.pushes?.[id]?.id===saved.sent.id)return saved.sent.doc;
+  return saved?.doc||null;
+ }
+ // The records as they were before a merge was applied; the last five are kept.
+ const keepSafetyCopy=doc=>withState('safety','readwrite',store=>{
+  store.add({keptAt:new Date().toISOString(),learning:doc.learning,entries:doc.entries,events:doc.events});
+  const keys=store.getAllKeys();
+  keys.onsuccess=()=>{for(const key of keys.result.slice(0,-5))store.delete(key);};
+ });
+ const cleanEntries=items=>(Array.isArray(items)?items:[]).flatMap(item=>{
+  try{return item&&typeof item==='object'?[N.clean(item,item.wordId,item.day)]:[];}catch{return [];}
+ });
+ const cleanEvents=items=>(Array.isArray(items)?items:[]).flatMap(item=>{
+  try{const event=N.normalizeEvent(item);return event?[{...event,key:N.key(event.wordId,event.day)}]:[];}catch{return [];}
+ });
+ // Only known settings and well-formed records are ever taken over from a server.
+ function cleanRecords(doc){
+  const learning={};
+  for(const k of VISIBLE_FIELDS){
+   const raw=doc?.learning?.[k];
+   if(typeof raw==='string'&&raw&&(k!==LEARNING||validateLearning(raw)))learning[k]=raw;
+  }
+  const deleted={};
+  for(const kind of ['sentences','photos'])deleted[kind]=Object.fromEntries(Object.entries(doc?.deleted?.[kind]||{}).filter(([,at])=>safeISO(at)));
+  return {learning,entries:cleanEntries(doc?.entries),events:cleanEvents(doc?.events),deleted};
+ }
+ const fieldsNow=()=>VISIBLE_FIELDS.map(getLocal).join('\u0001');
+ // Reloading is fine right after opening or returning to the app, never while it is being used.
+ const calm=(evenIfTouched=false)=>(evenIfTouched||!touched)&&!document.querySelector('dialog[open]')&&!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'');
+ const RELOADS='wordville.sync.reloads';
+ const recentReloads=()=>JSON.parse(sessionStorage.getItem(RELOADS)||'[]').filter(at=>Date.now()-at<120000);
+ function mayReload(){
+  try{
+   return recentReloads().length<3;
+  }catch{return true;}
+ }
+ function reload(){
+  globalThis.WordvilleRestoring=true;
+  try{sessionStorage.setItem(RELOADS,JSON.stringify([...recentReloads(),Date.now()]));}catch{}
+  location.reload();
+ }
+ // Writes only what differs. Nothing is removed except photos listed in dropPhotos.
+ async function applyRecords(merged,local,{id,fields,photos=[],dropPhotos=[]}){
+  await keepSafetyCopy(local);
+  if(photos.length||dropPhotos.length){
+   const albumDb=await openDb('wordville-memory-album-v1',1);
+   try{
+    await writeStore(albumDb,'photos',photos);
+    if(dropPhotos.length)await new Promise((resolve,reject)=>{
+     const tx=albumDb.transaction('photos','readwrite');
+     for(const id of dropPhotos)tx.objectStore('photos').delete(id);
+     tx.oncomplete=resolve;tx.onerror=tx.onabort=()=>reject(tx.error||new Error('이미지 정리 실패'));
+    });
+   }finally{albumDb.close();}
+  }
+  // Something was recorded in the last moment: keep it, and combine again later.
+  if(fieldsNow()!==fields)return false;
+  // From here until the reload the page still shows the old records and must not save them.
+  globalThis.WordvilleRestoring=true;
+  try{
+   for(const k of VISIBLE_FIELDS){
+    const value=merged.learning[k];
+    if(typeof value==='string'&&value&&value!==getLocal(k))localStorage.setItem(k,value);
+   }
+   localStorage.setItem(APPLIED,id);
+  }catch(error){globalThis.WordvilleRestoring=false;throw error;}
+  try{if(merged.learning[WORD_TAB])globalThis.WordvilleSettings?.saveWordView(merged.learning[WORD_TAB]);}catch{}
+  // Notes last: if this is interrupted, a missing note is simply brought again.
+  const notesDb=await openDb('wordville-thought-notes-v1',2);
+  try{
+   await writeStore(notesDb,'entries',M.changedEntries(local.entries,merged.entries));
+   await writeStore(notesDb,'status-history',M.missingEvents(local.events,merged.events));
+  }finally{notesDb.close();}
+  return true;
+ }
+ async function sha256(data){
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data))).map(b=>b.toString(16).padStart(2,'0')).join('');
+ }
+ // A photo is identified by its word and content, because ids differ per device.
+ const legacyWord=key=>String(key).slice(String(key).indexOf('/')+1);
+ const photoKey=(wordId,checksum)=>wordId+'#'+checksum;
  async function mediaPath(uid,section,name,blob){
-  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(section+':'+name));
-  const nameHash=Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  const nameHash=await sha256(new TextEncoder().encode(section+':'+name));
   // All keys consist of owner-owned app data; hex path cannot traverse storage directories.
   const ext={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','image/gif':'gif'}[blob.type];
   return uid+'/photos/'+section+'/'+nameHash+'.'+ext;
@@ -125,7 +239,8 @@
  }
  async function readRemote(uid){
   ensureOwner(uid);
-  const {data,error}=await storage().download(path(uid));
+  // Always the current file: a cached copy would hide another device's backup.
+  const {data,error}=await storage().download(path(uid),{cacheNonce:String(Date.now())},{cache:'no-store'});
   if(error){
    if(error.statusCode===404||error.status===404||/not found|object not found/i.test(error.message||''))return null;
    throw new Error('서버 백업 확인 실패: '+error.message);
@@ -136,7 +251,7 @@
    throw new Error('서버 백업 형식이 올바르지 않습니다.');
   return doc;
  }
- function readOnlySummary(doc){return doc?'서버 백업: '+new Date(doc.savedAt).toLocaleString('ko-KR')+' · 노트 '+doc.entries.length+'건 · 이미지 '+(doc.photos.length+doc.legacyImages.length)+'장':'서버 백업 없음';}
+ function readOnlySummary(doc){return doc?'서버 백업: '+new Date(doc.savedAt).toLocaleString('ko-KR')+' · 노트 '+doc.entries.length+'건 · 이미지 '+(doc.photos.length+doc.legacyImages.length)+'장'+(missing?' · 이 기기에 아직 없는 이미지 '+missing+'장':''):'서버 백업 없음';}
  function present(){status.textContent=ownerId?readOnlySummary(remote):'로그인하면 백업 및 복원을 사용할 수 있습니다.';}
  function controls(){
   backupButton.disabled=restoreButton.disabled=busy||!ownerId;
@@ -145,72 +260,167 @@
  }
  async function upload(uid,blob,target,ctype,upsert=true){
   ensureOwner(uid);
-  const {error}=await storage().upload(target,blob,{upsert,contentType:ctype,cacheControl:'60'});
+  const {error}=await storage().upload(target,blob,{upsert,contentType:ctype,cacheControl:ctype==='application/json'?'0':'60'});
   if(error)throw new Error('서버 저장 실패: '+error.message);
  }
- // Auto backup never overwrites a snapshot created by another device.
- async function backup(manual=false){
+ // This device's records plus the checksum of every photo that can be backed up.
+ async function describe(uid){
+  const snapshot=await deviceSnapshot(),photos=[],legacyImages=[];
+  let skipped=0;
+  const add=async(target,section,item,id,wordId)=>{
+   ensureOwner(uid);
+   // One damaged photo must not stop everything else from being saved.
+   if(!validImage(item.blob)){skipped++;return;}
+   const checksum=await sha256(await item.blob.arrayBuffer());
+   target.push({section,item,id,wordId,checksum,key:photoKey(wordId,checksum),blob:item.blob,savedAt:item.savedAt});
+  };
+  for(const item of snapshot.photos)await add(photos,'album',item,item.id,item.wordId);
+  for(const item of snapshot.legacyImages)await add(legacyImages,'legacy',item,item.key,legacyWord(item.key));
+  const doc={learning:snapshot.learning,entries:cleanEntries(snapshot.entries),events:cleanEvents(snapshot.events),
+   photoIds:[...new Set([...photos,...legacyImages].map(x=>x.key))]};
+  return {snapshot,doc,photos,legacyImages,skipped};
+ }
+ const manifestKey=(entry,legacy)=>typeof entry.checksum==='string'?photoKey(legacy?legacyWord(entry.id):entry.wordId,entry.checksum):'';
+ // Decides what the server and this device should hold; changes nothing itself.
+ function combine(device,latest,base){
+  const remoteDoc=latest?cleanRecords(latest):EMPTY;
+  // The shared records already carry every device's progress. Adding the
+  // account copy's gains on top of them would count the same XP twice.
+  if(base&&globalThis.WordvilleRecordSync?.active)
+   base={...base,counters:false,learning:{'wordville.sentences.v1':base.learning?.['wordville.sentences.v1']}};
+  const merged=M.merge(base,{...device.doc,deleted:base?.deleted},remoteDoc);
+  const gone=merged.deleted.photos;
+  const alive=(key,savedAt)=>!(key&&Object.hasOwn(gone,key))||Date.parse(savedAt||0)>Date.parse(gone[key]);
+  const onDevice=new Set(device.doc.photoIds),ids=new Set([...device.photos,...device.legacyImages].map(x=>x.id));
+  const serverOnly=(list,legacy)=>(list||[]).filter(entry=>{
+   const key=manifestKey(entry,legacy);
+   return key?!onDevice.has(key)&&alive(key,entry.savedAt):!ids.has(entry.id);
+  }).map(entry=>ids.has(entry.id)?{...entry,id:'photo:merged:'+(legacy?legacyWord(entry.id):entry.wordId)+':'+entry.checksum.slice(0,16),
+   ...(legacy?{wordId:legacyWord(entry.id),savedAt:null}:{}),moved:true}:entry);
+  const extraLegacy=serverOnly(latest?.legacyImages,true);
+  return {merged,remoteDoc,
+   photos:device.photos.filter(x=>alive(x.key,x.savedAt)),legacyImages:device.legacyImages.filter(x=>alive(x.key,null)),
+   drop:device.photos.filter(x=>!alive(x.key,x.savedAt)).map(x=>x.id),
+   extraPhotos:[...serverOnly(latest?.photos,false),...extraLegacy.filter(x=>x.moved)],extraLegacy:extraLegacy.filter(x=>!x.moved)};
+ }
+ async function uploadPhotos(uid,list,previous){
+  const entries=[];let uploaded=0;
+  for(const {section,item,id,checksum,blob} of list){
+   ensureOwner(uid);
+   let file=previous.find(v=>v.id===id&&v.checksum===checksum&&v.type===blob.type&&v.size===blob.size)?.file;
+   if(!file){
+    file=await mediaPath(uid,section,id,blob);
+    // Never replace a file that another device's photo still points to.
+    if(previous.some(v=>v.file===file))file=await mediaPath(uid,section,id+':'+checksum,blob);
+    await upload(uid,blob,file,blob.type);uploaded++;
+   }
+   entries.push({id,file,size:blob.size,type:blob.type,checksum,lastModified:Number(blob.lastModified||0),
+    ...(section==='album'?{
+     ownerId:item.ownerId||'',wordId:item.wordId,word:item.word,meaning:item.meaning,savedAt:item.savedAt,
+     source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author
+    }:{})});
+  }
+  return {entries,uploaded};
+ }
+ // Photos that only the server has. One that cannot be read is left for later.
+ async function fetchPhotos(uid,entries){
+  const found=[];
+  for(const entry of entries){
+   try{
+    const wordId=entry.wordId||legacyWord(entry.id),word=globalThis.WordvilleWords?.find(w=>Wordville.wordIds(w).includes(wordId));
+    const id=entry.wordId?entry.id:'photo:merged:'+wordId+':'+String(entry.checksum||'').slice(0,16);
+    found.push({entry,photo:{id,ownerId:uid,wordId,word:entry.word||word?.word||wordId,meaning:entry.meaning||word?.meaning||'',savedAt:entry.savedAt||null,
+     blob:await downloadImage(uid,entry),source:entry.source||'기존 저장 이미지',sourceUrl:entry.sourceUrl||'',license:entry.license||'',author:entry.author||''}});
+   }catch{ensureOwner(uid);}
+  }
+  return found;
+ }
+ async function backup(manual=false,{apply=false}={}){
   if(busy||!ownerId)return;
   const uid=ownerId;
   busy=true;controls();
-  const startingRevision=revision;
+  const startingRevision=revision,startingFields=fieldsNow();
+  let failed=false,interrupted=false;
   try{
    await globalThis.WordvilleStudy?.ready;
-   const local=await deviceSnapshot();
-   if(!manual&&!hasRecords(local))return;
-   const latest=await readRemote(uid);
-   // New install, or another device wrote to cloud since this session last read.
-   if(latest&&latest.savedAt!==remoteVersion){
-    remote=latest;present();
-    throw new Error('다른 기기 또는 이전 설치의 백업이 있습니다. 자동 덮어쓰기를 중단했습니다. 먼저 복원 상태를 확인하세요.');
+   const device=await describe(uid),saved=await readState('account:'+uid),id=await deviceId();
+   let latest,plan,result=null,state=saved||{};
+   for(let attempt=0;!result;attempt++){
+    if(attempt>4)throw new Error('다른 기기가 동시에 백업하고 있습니다. 잠시 뒤 다시 시도합니다.');
+    latest=await readRemote(uid);
+    if(!manual&&!latest&&!hasRecords(device.snapshot))return;
+    // Before this version only the time of the last backup was remembered.
+    const base=agreedRecords(saved,latest,id)||(latest&&latest.savedAt===getLocal(markerKey(uid))?{...cleanRecords(latest),
+     photoIds:[...latest.photos.map(x=>manifestKey(x,false)),...latest.legacyImages.map(x=>manifestKey(x,true))].filter(Boolean)}:
+     hasRecords(device.snapshot)?null:device.doc);
+    plan=combine(device,latest,base);
+    const album=await uploadPhotos(uid,plan.photos,latest?.photos||[]);
+    const legacy=await uploadPhotos(uid,plan.legacyImages,latest?.legacyImages||[]);
+    const strip=({moved,...entry})=>entry;
+    const photos=[...album.entries,...plan.extraPhotos.map(strip)],legacyImages=[...legacy.entries,...plan.extraLegacy.map(strip)];
+    // By content: the same photo can have a different id on each device.
+    const contents=(album,legacy)=>[...new Set([...album.map(x=>manifestKey(x,false)||x.id),...legacy.map(x=>manifestKey(x,true)||x.id)])].sort().join('\n');
+    const changed=!latest||M.difference(plan.merged,plan.remoteDoc)!=='none'||!M.same(plan.merged.deleted,plan.remoteDoc.deleted)||
+     contents(photos,legacyImages)!==contents(latest.photos,latest.legacyImages);
+    if(!changed&&!manual){result=latest;break;}
+    ensureOwner(uid);
+    const number=crypto.randomUUID();
+    const doc=signed({schema:1,ownerId:uid,savedAt:new Date().toISOString(),learning:plan.merged.learning,entries:plan.merged.entries,
+     events:plan.merged.events,photos,legacyImages,deleted:plan.merged.deleted},latest,id,number);
+    const blob=new Blob([JSON.stringify(doc)],{type:'application/json'});
+    if(blob.size>MAX_IMAGE)throw new Error('노트 백업 크기가 5MB를 초과했습니다. 서버 백업을 덮어쓰지 않았습니다.');
+    // Another device may have published while the images were uploading.
+    if((album.uploaded||legacy.uploaded)&&(await readRemote(uid))?.savedAt!==latest?.savedAt)continue;
+    state={...state,sent:{id:number,doc:{...device.doc,deleted:plan.merged.deleted}}};
+    await writeState('account:'+uid,state);
+    // Publish the new snapshot only after every image has been safely uploaded.
+    await upload(uid,blob,path(uid),'application/json');
+    result=doc;
    }
-   if(manual&&latest&&latest.savedAt!==remoteVersion){
-    throw new Error('서버 백업이 갱신되었습니다. 기록을 확인한 뒤 다시 백업하세요.');
-   }
-   if(conflict&&!manual){
-    say('기기 기록과 서버 백업이 다릅니다. 덮어쓰지 않았습니다. 복원 또는 지금 전체 백업에서 선택하세요.');
-    return;
-   }
-   if(conflict&&manual&&!confirm('이 기기 전체 기록으로 이전 서버 백업을 교체할까요? 서버에만 있던 기록이 사라질 수 있습니다.'))return;
-   if(!manual&&!dirty&&latest)return;
-   const images=[];
-   const convert=async(section,values,select)=>{
-    for(const item of values){
-     ensureOwner(uid);
-     const id=select(item),blob=item.blob;
-     if(!validImage(blob))throw new Error('이미지의 형식이나 크기가 맞지 않습니다: '+id);
-     const file=await mediaPath(uid,section,id,blob);
-     const digest=await crypto.subtle.digest('SHA-256',await blob.arrayBuffer());
-     const checksum=Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,'0')).join('');
-     const previous=(section==='album'?latest?.photos:latest?.legacyImages)?.find(v=>v.id===id);
-     if(!previous||previous.size!==blob.size||previous.type!==blob.type||previous.checksum!==checksum)
-      await upload(uid,blob,file,blob.type);
-     images.push({id,file,size:blob.size,type:blob.type,checksum,lastModified:Number(blob.lastModified||0),
-      ...(section==='album'?{
-       ownerId:item.ownerId||'',wordId:item.wordId,word:item.word,meaning:item.meaning,savedAt:item.savedAt,
-       source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author
-      }:{})});
+   remote=result;remoteVersion=result.savedAt;dirty=revision!==startingRevision;
+   const incoming=M.difference(device.doc,plan.merged)==='records',wanted=[...plan.extraPhotos,...plan.extraLegacy];
+   // Once the account's records have been taken over here ("joined"), the
+   // shared records bring other devices' changes to this one.
+   const viaShared=!!saved?.joined&&!!globalThis.WordvilleRecordSync?.active;
+   let agreed={...device.doc,deleted:plan.merged.deleted},reloading=false;
+   missing=viaShared?0:wanted.length;
+   const needed=incoming||wanted.length>0||plan.drop.length>0;
+   if(needed&&!viaShared&&(apply||manual||calm())&&!document.querySelector('dialog[open]')){
+    const found=await fetchPhotos(uid,wanted);
+    // Something was recorded while this was running: start over with it included.
+    interrupted=revision!==startingRevision||fieldsNow()!==startingFields;
+    if((incoming||found.length||plan.drop.length)&&!interrupted&&ownerId===uid&&!globalThis.WordvilleRestoring&&(manual||mayReload())){
+     muted=true;
+     const applying=crypto.randomUUID();
+     await writeState('account:'+uid,{...state,applying:{...plan.merged,id:applying,photoIds:device.doc.photoIds}});
+     interrupted=!await applyRecords(plan.merged,device.doc,{id:applying,fields:startingFields,photos:found.map(x=>x.photo),dropPhotos:plan.drop});
+     if(!interrupted){
+      const kept=device.photos.filter(x=>!plan.drop.includes(x.id)).concat(device.legacyImages).map(x=>x.key);
+      agreed={...plan.merged,photoIds:[...new Set([...kept,...found.map(x=>manifestKey(x.entry,!x.entry.wordId)).filter(Boolean)])]};
+      missing=wanted.length-found.length;reloading=true;
+     }
     }
-    return images.splice(0);
-   };
-   const photos=await convert('album',local.photos,x=>x.id);
-   const legacyImages=await convert('legacy',local.legacyImages,x=>x.key);
-   ensureOwner(uid);
-   const savedAt=new Date().toISOString();
-   const doc={schema:1,ownerId:uid,savedAt,learning:local.learning,entries:local.entries,events:local.events,photos,legacyImages};
-   const blob=new Blob([JSON.stringify(doc)],{type:'application/json'});
-   if(blob.size>MAX_IMAGE)throw new Error('노트 백업 크기가 5MB를 초과했습니다. 서버 백업을 덮어쓰지 않았습니다.');
-   // Publish the new snapshot only after every image has been safely uploaded.
-   await upload(uid,blob,path(uid),'application/json');
-   remote=doc;remoteVersion=savedAt;dirty=revision!==startingRevision;conflict=false;
-   localStorage.setItem(markerKey(uid),savedAt);
+   }
+   await writeState('account:'+uid,{savedAt:result.savedAt,doc:agreed,missing,joined:!!saved?.joined||!needed||reloading});
+   try{localStorage.setItem(markerKey(uid),result.savedAt);}catch{}
    setDirtyFlag(uid,dirty);
    present();
-   say('클라우드 백업 완료 · '+new Date(savedAt).toLocaleString('ko-KR')+' · 노트 '+local.entries.length+'건 · 이미지 '+(photos.length+legacyImages.length)+'장');
-  }catch(error){say('백업 실패 · '+error.message);}
+   const waiting=!reloading&&!viaShared&&(incoming||missing>0);
+   say('클라우드 백업 완료 · '+new Date(result.savedAt).toLocaleString('ko-KR')+' · 노트 '+result.entries.length+'건 · 이미지 '+(result.photos.length+result.legacyImages.length)+'장'+
+    (device.skipped?' · 형식이나 크기가 맞지 않는 이미지 '+device.skipped+'장은 제외했습니다':'')+
+    (reloading?' · 다른 기기의 기록을 합쳐 화면을 새로 불러옵니다.':waiting?' · 다른 기기의 새 기록은 앱을 다시 열 때 화면에 반영됩니다.':''));
+   if(reloading)reload();
+  }catch(error){
+   failed=true;say('백업 실패 · '+error.message);
+   // Already written: opening again finishes it ("applying").
+   if(globalThis.WordvilleRestoring)reload();
+  }
   finally{
-   busy=false;controls();
-   if(dirty&&ownerId===uid&&revision!==startingRevision)schedule();
+   muted=false;busy=false;controls();
+   if(ownerId===uid&&!globalThis.WordvilleRestoring){
+    if(interrupted)retry(1500,apply);
+    else if(dirty&&(failed||revision!==startingRevision))retry(failed?60000:12000,apply);
+   }
   }
  }
  async function downloadImage(uid,entry){
@@ -226,7 +436,7 @@
   }
   return data;
  }
- async function restore(automatic=false,allowSyncedOverwrite=false){
+ async function restore(automatic=false){
   if(busy||!ownerId)return;
   const uid=ownerId;busy=true;controls();muted=true;
   try{
@@ -235,31 +445,36 @@
    if(!server)throw new Error('클라우드 백업이 없습니다. 기록이 있는 앱에서 먼저 백업하세요.');
    const local=await deviceSnapshot();
    if(hasRecords(local)){
-    if(automatic&&!allowSyncedOverwrite){
-     say('이 기기에도 기록이 있습니다. 충돌을 막기 위해 자동 복원을 중단했습니다. 서버와 기기 기록을 확인한 뒤 복원 버튼을 선택하세요.');
-     return;
-    }
-    if(!automatic&&!confirm('현재 기기에 저장된 노트·이미지·학습 기록이 서버 백업 기록으로 바뀔 수 있습니다. 먼저 중요한 기록을 별도로 보관하세요. 서버 백업을 복원하시겠습니까?'))return;
+    if(automatic)return;
+    if(!confirm('현재 기기에 저장된 노트·이미지·학습 기록이 서버 백업 기록으로 바뀔 수 있습니다. 먼저 중요한 기록을 별도로 보관하세요. 서버 백업을 복원하시겠습니까?'))return;
    }
    if(server.learning[LEARNING]&&!validateLearning(server.learning[LEARNING]))throw new Error('서버 학습 기록이 올바르지 않습니다.');
-   // Download and validate EVERYTHING before making any changes to local records.
-   const images=[];
-   for(const item of [...server.photos,...server.legacyImages]){
-    ensureOwner(uid);images.push(await downloadImage(uid,item));
-   }
+   // Download and validate every image before making any changes to local
+   // records. An unreadable one is reported and stays on the server.
+   const read=async list=>{
+    const found=[];
+    for(const entry of list){
+     ensureOwner(uid);
+     try{found.push({entry,blob:await downloadImage(uid,entry)});}
+     catch(error){if(!navigator.onLine)throw error;unread++;}
+    }
+    return found;
+   };
+   let unread=0;
+   const album=await read(server.photos),legacy=await read(server.legacyImages);
+   if(unread&&!album.length&&!legacy.length)throw new Error('서버 이미지를 하나도 읽지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.');
    ensureOwner(uid);
+   await keepSafetyCopy(local);
    const notesDb=await openDb('wordville-thought-notes-v1',2);
    const albumDb=await openDb('wordville-memory-album-v1',1);
    const memoryDb=await openDb('wordville-memory',1);
    try{
-    const photoItems=server.photos.map((photo,i)=>({
-     ...photo, id:photo.id,ownerId:uid,blob:images[i]
-    }));
-    const oldItems=server.legacyImages.map((image,i)=>{
-     let key=image.id;
+    const photoItems=album.map(({entry,blob})=>({...entry,ownerId:uid,blob}));
+    const oldItems=legacy.map(({entry,blob})=>{
+     let key=entry.id;
      // Old guest photos become available to the authenticated owner on the new install.
      if(!key.includes('/'))key=uid+'/'+key;
-     return {key,blob:images[server.photos.length+i]};
+     return {key,blob};
     });
     await writeStore(notesDb,'entries',server.entries);
     await writeStore(notesDb,'status-history',server.events);
@@ -272,11 +487,13 @@
    try{
     if(server.learning[WORD_TAB])globalThis.WordvilleSettings?.saveWordView(server.learning[WORD_TAB]);
    }catch{}
-   remote=server;remoteVersion=server.savedAt;dirty=false;conflict=false;
+   remote=server;remoteVersion=server.savedAt;dirty=false;missing=unread;
+   await writeState('account:'+uid,{savedAt:server.savedAt,missing,joined:true,doc:{...cleanRecords(server),
+    photoIds:[...album.map(x=>manifestKey(x.entry,false)),...legacy.map(x=>manifestKey(x.entry,true))].filter(Boolean)}});
    localStorage.setItem(markerKey(uid),server.savedAt);
    setDirtyFlag(uid,false);
    say('복원 완료 · 앱 화면을 새로 불러옵니다.');
-   location.reload();
+   reload();
   }catch(error){say('복원 실패 · '+error.message);}
   finally{muted=false;busy=false;controls();}
  }
@@ -354,31 +571,30 @@
    }catch{}
    if(ownerId)setDirtyFlag(ownerId,true);
    say('파일 복원 완료 · 앱 화면을 새로 불러옵니다.');
-   location.reload();
+   reload();
   }catch(error){say('파일 불러오기 실패 · '+error.message);}
   finally{muted=false;busy=false;controls();}
  }
- function schedule(){
-  if(muted||!ownerId)return;
-  dirty=true;revision++;
-  setDirtyFlag(ownerId,true);
+ function retry(delay,apply=false){
   if(timer)clearTimeout(timer);
-  timer=setTimeout(()=>{timer=null;backup(false);},12000);
+  timer=setTimeout(()=>{timer=null;backup(false,{apply});},delay);
+ }
+ function schedule(){
+  if(muted)return;
+  revision++;
+  if(!ownerId)return;
+  dirty=true;
+  setDirtyFlag(ownerId,true);
+  retry(12000);
  }
  async function syncOnResume(){
   if(!ownerId||!initialized||busy)return;
   const uid=ownerId;
-  const lastSynced=getLocal(markerKey(uid));
-  const hasUnsaved=dirty||getLocal(dirtyKey(uid))==='1';
-  if(!safeISO(lastSynced)||hasUnsaved)return;
   try{
    const server=await readRemote(uid);
-   if(ownerId!==uid||busy||dirty||getLocal(dirtyKey(uid))==='1')return;
-   remote=server;remoteVersion=server?.savedAt||'';present();
-   if(server&&Date.parse(server.savedAt)>Date.parse(lastSynced)){
-    say('다른 기기의 최신 백업을 발견했습니다. 자동으로 동기화합니다.');
-    await restore(true,true);
-   }
+   if(ownerId!==uid||busy)return;
+   // Another device has backed up since: combine both sides.
+   if(server&&server.savedAt!==remoteVersion||dirty)await backup(false);
   }catch{}
  }
  async function identity(uid){
@@ -386,41 +602,37 @@
   initialized=!!uid;
   const token=++sessionToken;
   if(timer)clearTimeout(timer);timer=null;
-  ownerId=uid||'';remote=null;remoteVersion='';dirty=false;conflict=false;controls();present();
+  ownerId=uid||'';remote=null;remoteVersion='';dirty=false;missing=0;controls();present();
   if(!ownerId)return;
   const requested=ownerId;
   try{
    await globalThis.WordvilleStudy?.ready;
-   const server=await readRemote(requested);
+   const server=await readRemote(requested),saved=await readState('account:'+requested);
    if(token!==sessionToken||ownerId!==requested)return;
-   remote=server;remoteVersion=server?.savedAt||'';present();
+   remote=server;remoteVersion=server?.savedAt||'';missing=saved?.missing||0;present();
    const local=await deviceSnapshot();
    if(token!==sessionToken||ownerId!==requested)return;
+   dirty=dirty||getLocal(dirtyKey(requested))==='1';
    if(server&&!hasRecords(local)){
     say('서버 백업을 발견했습니다. 비어 있는 기기에 기존 기록을 복원합니다.');
     await restore(true);
-   }else if(server&&hasRecords(local)){
-    const lastSynced=getLocal(markerKey(requested));
-    const hasUnsaved=dirty||getLocal(dirtyKey(requested))==='1';
-    if(safeISO(lastSynced)&&Date.parse(server.savedAt)>Date.parse(lastSynced)&&!hasUnsaved){
-     say('다른 기기의 최신 백업을 발견했습니다. 자동으로 동기화합니다.');
-     await restore(true,true);
-    }else{
-     conflict=lastSynced!==server.savedAt;
-     say(conflict?'기기 기록과 이전 서버 백업이 모두 있습니다. 자동 덮어쓰기를 차단했습니다. 백업 또는 복원 버튼으로 어느 기록을 유지할지 선택하세요.':'클라우드 백업과 연결됐습니다. 기록 변경 시 자동 백업을 시도합니다.');
-    }
-   }else if(!server&&hasRecords(local)){
-    dirty=true;await backup(false);
-   }else say('서버와 기기에 아직 저장된 기록이 없습니다.');
+   }else if(server&&(dirty||missing||saved&&!saved.joined||getLocal(markerKey(requested))!==server.savedAt)){
+    say('이 기기의 기록과 계정의 기록을 합치는 중입니다…');
+    await backup(false,{apply:true});
+   }else if(server)say('클라우드 백업과 연결됐습니다. 기록 변경 시 자동 백업을 시도합니다.');
+   else if(hasRecords(local)){dirty=true;await backup(false);}
+   else say('서버와 기기에 아직 저장된 기록이 없습니다.');
   }catch(error){if(token===sessionToken)say('백업 상태 확인 오류: '+error.message);}
  }
+ for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>{touched=true;},{capture:true,passive:true});
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden){
-   if(dirty&&ownerId&&!busy&&!conflict){
+   if(dirty&&ownerId&&!busy){
     if(timer){clearTimeout(timer);timer=null;}
     backup(false);
    }
   }else{
+   touched=false;
    syncOnResume();
   }
  });
@@ -431,10 +643,14 @@
   importInput.value='';
   if(file)await importFile(file);
  });
+ window.addEventListener('online',()=>{if(dirty)backup(false);});
  backupButton.addEventListener('click',()=>{dirty=true;backup(true);});
  restoreButton.addEventListener('click',()=>restore(false));
- document.addEventListener('wordville-record-changed',schedule);
+ for(const type of ['wordville-record-changed','wordville-language-changed','wordville-board-notices-changed'])document.addEventListener(type,schedule);
  document.addEventListener('wordville-auth',event=>identity(event.detail?.id||''));
  client?.auth.getSession().then(({data})=>identity(data.session?.user?.id||'')).catch(()=>identity(''));
- globalThis.WordvilleBackup={backup,restore,exportFile,importFile,deviceSnapshot,hasRecords,schedule};
+ globalThis.WordvilleBackup={backup,restore,exportFile,importFile,deviceSnapshot,hasRecords,schedule,
+  // Used by record-sync.js, which keeps the same records for signed-out devices.
+  device:{readState,writeState,deviceId,signed,agreedRecords,cleanRecords,cleanEntries,cleanEvents,applyRecords,fieldsNow,calm,mayReload,reload,
+   get revision(){return revision;},get busy(){return busy;},set muted(value){muted=value;}}};
 })();

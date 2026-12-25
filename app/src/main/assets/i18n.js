@@ -141,7 +141,7 @@ const lines=[
 ["로그인하면 단어별 이미지를 서버에 저장하고 다른 기기에서도 불러올 수 있어요. 학습 점수는 현재 기기에 저장됩니다.","Log in to sync word images across devices. Learning scores stay on this device.","登录后可跨设备保存单词图片。学习分数保存在本设备。","ログインすると単語画像を端末間で共有できます。学習スコアはこの端末に保存されます。"],
 ["☁️ 앱 삭제 대비 백업·복원","☁️ Backup & restore","☁️ 备份与恢复","☁️ バックアップ・復元"],
 ["로그인 후 학습 진도, 상태, 생각코딩 노트, 단어 이미지, 주민 일정, 마지막 Day 선택을 비공개 서버에 백업합니다. 앱을 삭제하면 기기 데이터는 지워지므로 삭제 전에 백업 성공을 확인하세요.","After login, back up progress, statuses, notes, images, resident schedules and your last Day to a private server. Confirm success before uninstalling.","登录后将学习进度、状态、笔记、图片、居民日程与最后的 Day 备份到私有服务器。卸载前请确认备份成功。","ログイン後、進捗・状態・ノート・画像・住民の予定・最後の Day を非公開サーバーにバックアップします。削除前に成功を確認してください。"],
-["기록 변경 시 자동 백업을 시도합니다. 서버 기록과 기기 기록이 충돌하면 자동 덮어쓰지 않습니다. 인터넷 연결 및 Wordville 계정이 필요합니다.","Automatic backup is attempted when records change. Conflicting server/device records are not overwritten. Internet and an account are required.","记录变化时尝试自动备份。服务器与设备记录冲突时不会自动覆盖，需联网并登录。","記録変更時に自動バックアップを試みます。端末とサーバーの記録が異なる場合は上書きしません。ネット接続とアカウントが必要です。"],
+["기록 변경 시 자동 백업을 시도합니다. 다른 기기의 기록이 있으면 덮어쓰지 않고 합칩니다. 인터넷 연결 및 Wordville 계정이 필요합니다.","Automatic backup is attempted when records change. Records from other devices are combined, not overwritten. Internet and an account are required.","记录变化时尝试自动备份。其他设备的记录会合并而不会被覆盖，需联网并登录。","記録変更時に自動バックアップを試みます。他の端末の記録は上書きせずに統合します。ネット接続とアカウントが必要です。"],
 ["이 기기의 기존 이미지 서버에 복사","Copy existing images to server","复制本设备旧图片到服务器","端末の既存画像をサーバーにコピー"],
 ["주민 대화는 준비된 문장으로 진행됩니다.","Resident dialogue uses prepared sentences.","居民对话使用预设句子。","住民との会話には用意された文章を使用します。"],
 ["앱이 자동 구성한 학습용 대화입니다. 실제 출판사 예문이나 원어민 검수 문장은 아니며, 일부 단어·숙어는 문맥에 따라 수정이 필요할 수 있습니다.","These are automatically composed learning dialogues, not publisher examples or native-reviewed text. Some wording may need correction.","这些学习对话由应用自动组合，并非出版社例句或母语者审校内容。部分用语可能需要修改。","自動生成された学習用会話です。出版社の例文やネイティブによる校閲済みの文章ではなく、修正が必要な場合があります。"],
@@ -418,14 +418,14 @@ const lines=[
 ["이 기기에만 있음","Only on this device","仅在此设备","この端末のみ"],
 ["공용 이미지","Shared image","共享图片","共有画像"],
 ["이 이미지를 공용 보관함에 올리기","Add this image to the shared library","将此图片添加到共享图库","この画像を共有ライブラリに追加"],
-["이 기기의 이미지를 공용 보관함에 올리기","Add this device's images to the shared library","将此设备的图片添加到共享图库","この端末の画像を共有ライブラリに追加"],
-["공용 보관함 · 모든 기기에서 같은 이미지를 봅니다. 추가·삭제는 관리자 계정만 할 수 있습니다.","Shared library · Every device shows the same images. Only an administrator account can add or delete.","共享图库 · 所有设备显示相同的图片。只有管理员账号可以添加或删除。","共有ライブラリ・すべての端末で同じ画像を表示します。追加・削除は管理者アカウントのみ可能です。"],
-["공용 보관함 · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.","Shared library · Administrator account. Images you add or delete change on every device.","共享图库 · 管理员账号。您添加或删除的图片会同步到所有设备。","共有ライブラリ・管理者アカウントです。追加・削除した画像はすべての端末に反映されます。"],
-["‘이 기기에만 있음’ 이미지는 이 기기에서만 보입니다. 관리자가 공용 보관함에 올리면 모든 기기에서 보입니다.","Images marked “Only on this device” are visible here only. They appear on every device once an administrator adds them to the shared library.","标有“仅在此设备”的图片只在此设备显示。管理员将其添加到共享图库后，所有设备都能看到。","「この端末のみ」の画像はこの端末でのみ表示されます。管理者が共有ライブラリに追加すると、すべての端末で表示されます。"],
-["공용 보관함 이미지는 모든 기기에서 로그인 없이 같이 보입니다. ‘이 기기에만 있음’ 이미지는 관리자가 공용 보관함에 올려야 다른 기기에서도 보입니다.","Shared library images appear on every device without signing in. Images marked “Only on this device” appear elsewhere only after an administrator adds them to the shared library.","共享图库的图片无需登录即可在所有设备上显示。标有“仅在此设备”的图片需由管理员添加到共享图库后，其他设备才能看到。","共有ライブラリの画像は、ログインなしですべての端末に表示されます。「この端末のみ」の画像は、管理者が共有ライブラリに追加すると他の端末にも表示されます。"],
-["로그인 전 · 공용 이미지 보기","Signed out · Viewing shared images","未登录 · 查看共享图片","未ログイン・共有画像を表示"],
-["로그인됨 · 공용 이미지 보기","Signed in · Viewing shared images","已登录 · 查看共享图片","ログイン済み・共有画像を表示"],
-["관리자 로그인됨 · 공용 이미지 편집","Administrator signed in · Editing shared images","管理员已登录 · 编辑共享图片","管理者ログイン済み・共有画像を編集"]
+["공용 보관함 · 모든 기기에서 같은 이미지를 봅니다. 추가하거나 삭제하면 모든 기기에 반영됩니다.","Shared library · Every device shows the same images. Adding or deleting one changes every device.","共享图库 · 所有设备显示相同的图片。添加或删除会同步到所有设备。","共有ライブラリ・すべての端末で同じ画像を表示します。追加や削除はすべての端末に反映されます。"],
+["‘이 기기에만 있음’ 이미지는 아직 올라가지 않은 이미지입니다. 인터넷에 연결되면 자동으로 공용 보관함에 올라갑니다.","Images marked “Only on this device” have not been uploaded yet. They are added to the shared library automatically once you are online.","标有“仅在此设备”的图片尚未上传。联网后会自动添加到共享图库。","「この端末のみ」の画像はまだアップロードされていません。オンラインになると自動で共有ライブラリに追加されます。"],
+["공용 보관함 이미지는 로그인하지 않아도 모든 기기에서 같이 보입니다. ‘이 기기에만 있음’ 이미지는 인터넷에 연결되면 자동으로 올라갑니다.","Shared library images appear on every device without signing in. Images marked “Only on this device” are uploaded automatically once you are online.","共享图库的图片无需登录即可在所有设备上显示。标有“仅在此设备”的图片联网后会自动上传。","共有ライブラリの画像は、ログインなしですべての端末に表示されます。「この端末のみ」の画像はオンラインになると自動でアップロードされます。"],
+["로그인 없이 모든 기기에서 공유 중","Shared on every device without signing in","无需登录，所有设备共享中","ログインなしで全端末と共有中"],
+["로그인됨 · 모든 기기에서 공유 중","Signed in · Shared on every device","已登录 · 所有设备共享中","ログイン済み・全端末と共有中"],
+["🔄 모든 기기에서 같은 기록","🔄 The same records on every device","🔄 所有设备使用相同记录","🔄 すべての端末で同じ記録"],
+["로그인하지 않아도 학습 기록, 노트, 문장, 설정, 사진을 서버에 저장하고 다른 기기에서 그대로 불러옵니다. 앱 주소를 아는 사람은 누구나 이 기록을 볼 수 있으니 개인정보는 적지 마세요.","Your progress, notes, sentences, settings and photos are saved on the server and loaded on other devices, even without signing in. Anyone who knows the app address can see them, so do not write personal information.","即使不登录，学习记录、笔记、句子、设置和照片也会保存到服务器，并可在其他设备上直接加载。知道应用地址的人都能看到这些记录，请勿填写个人信息。","ログインしなくても、学習記録・ノート・文章・設定・写真をサーバーに保存し、他の端末でそのまま読み込みます。アプリのアドレスを知っている人は誰でも見られるため、個人情報は書かないでください。"],
+["🔄 지금 저장하고 불러오기","🔄 Save and load now","🔄 立即保存并加载","🔄 今すぐ保存して読み込む"]
 ];
 const dictionary=new Map();
 for(const row of lines){

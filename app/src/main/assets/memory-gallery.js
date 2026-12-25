@@ -1,6 +1,7 @@
 /* Multi-photo vocabulary memory album; independent of existing single-image storage.
  * When the shared library is set up on the server, the album shows the same
- * shared photos on every device and only administrators can add or delete.
+ * shared photos on every device, and photos that exist only on this device are
+ * copied there automatically.
  */
 (() => {
  'use strict';
@@ -189,23 +190,14 @@
    if(current(w)&&selectedId===item.id)$('detail-status').textContent=error.message;
   }
  }
- // Who may do what with the selected photo, and whether adding is offered.
+ // Which actions fit the selected photo.
  function controls(w){
-  const on=sharedOn(),edit=canEdit(),locked=on&&!edit;
+  const on=sharedOn(),edit=canEdit();
   const selected=wordItems.find(x=>x.id===selectedId)||null;
-  $('remove-image').hidden=!selectedId||(!!selected?.shared&&!edit);
-  $('sync-image').hidden=!cloudUser||selectedId!==key(w)||(on&&edit);
+  $('remove-image').hidden=!selectedId;
+  $('sync-image').hidden=!cloudUser||selectedId!==key(w)||on;
   $('wv-shared-publish-one').hidden=!(edit&&selected&&!selected.shared);
-  $('wv-memory-add').hidden=locked;
-  $('wv-memory-search-toggle').hidden=locked;
-  if(locked){
-   $('wv-memory-search-panel').hidden=true;
-   $('wv-memory-search-toggle').setAttribute('aria-expanded','false');
-  }
   $('wv-shared-note').hidden=!on;
-  if(on)$('wv-shared-note').textContent=edit?
-   '공용 보관함 · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.':
-   '공용 보관함 · 모든 기기에서 같은 이미지를 봅니다. 추가·삭제는 관리자 계정만 할 수 있습니다.';
   $('wv-shared-device-note').hidden=!on||!wordItems.some(x=>!x.shared);
   $('wv-memory-local-caution').hidden=on;
  }
@@ -262,7 +254,8 @@
   if(original)await ensurePrimary(w,original);
   for(const file of accepted){
    if(owner()!==uploadOwner)throw new Error('로그인 계정이 변경되었습니다.');
-   const primary=!original;
+   // With the shared library on, this is only a waiting copy, not the one main image.
+   const primary=!original&&!sharedOn();
    const item=record(w,file,{source:file.source||'내 기기',sourceUrl:file.sourceUrl,license:file.license,author:file.author},primary?key(w):null);
    if(primary){await imageAction('put',localImageKey(w.id,uploadOwner),file);original=file;}
    await put(item);acceptedRecords.push(item);
@@ -273,10 +266,6 @@
   if(!w||imageBusy)return;
   const selected=Array.from(files||[]);
   if(!selected.length)return;
-  if(sharedOn()&&!canEdit()){
-   $('detail-status').textContent='이미지 추가는 관리자 계정으로 로그인한 뒤 할 수 있습니다.';
-   $('image-input').value='';return;
-  }
   const invalid=selected.filter(file=>!valid(file));
   const accepted=selected.filter(valid);
   if(!accepted.length){$('detail-status').textContent='5MB 이하 PNG·JPG·WebP·GIF 이미지를 선택해 주세요.';return;}
@@ -305,32 +294,50 @@
      acceptedRecords.length+'장 저장 완료'+skipped+'. 기기에 저장했습니다.':
      !rest.length?
       published.length+'장을 공용 보관함에 저장했습니다'+skipped+'. 모든 기기에서 보입니다.':
-      '공용 보관함 '+published.length+'장 저장'+skipped+' · '+rest.length+'장은 올리지 못해 이 기기에만 저장했습니다 ('+reason+'). 연결을 확인한 뒤 해당 이미지를 선택해 공용 보관함에 올려 주세요.';
+      '공용 보관함 '+published.length+'장 저장'+skipped+' · '+rest.length+'장은 올리지 못해 이 기기에만 저장했습니다 ('+reason+'). 연결되면 자동으로 올라갑니다.';
    }
    await renderArchive();
   }catch(error){if(current(w))$('detail-status').textContent='이미지 저장 오류: '+error.message;}
   finally{imageLock(false);$('image-input').value='';}
  }
  // Copies device photos to the shared library; the device originals stay.
- async function publish(records,report){
+ async function publish(records,automatic=false){
   let done=0,failed=0,skipped=0,reason='';
   for(const item of records){
    if(!canEdit())break;
    const word=wordOf(item.wordId);
    if(!word||!valid(item.blob)){skipped++;continue;}
    try{
-    await shared.add(word,item.blob,{
+    const listed=await shared.add(word,item.blob,{
      savedAt:item.savedAt??null,source:item.source,sourceUrl:item.sourceUrl,license:item.license,author:item.author,
-     originId:item.id,primary:item.id.startsWith('legacy:')
+     originId:item.id,primary:item.id.startsWith('legacy:'),automatic
     });
-    done++;
+    if(listed)done++;
    }catch(error){
     failed++;reason=error.message;
     if(failed>=3&&!done)break;
    }
-   report?.(done,records.length);
   }
   return {done,failed,skipped,reason};
+ }
+ // Photos saved before the library existed, while offline, or in the account's
+ // own backup become visible on every device. The originals stay where they are.
+ let publishing=null;
+ function publishDevicePhotos(){
+  if(publishing)return publishing;
+  publishing=(async()=>{
+   for(let i=0;!words.length&&i<150;i++)await new Promise(resolve=>setTimeout(resolve,200));
+   if(!canEdit()||imageBusy)return;
+   await discoverLegacy();
+   const records=(await all()).filter(x=>mine(x)&&valid(x.blob)&&wordOf(x.wordId)&&!shared.isPublished(x));
+   if(!records.length)return;
+   sharedMessage.textContent='이 기기의 이미지 '+records.length+'장을 공용 보관함에 올리는 중…';
+   const result=await publish(records,true);
+   sharedMessage.textContent=result.failed?
+    '이미지 '+result.failed+'장은 아직 올리지 못했습니다 ('+result.reason+'). 자동으로 다시 시도합니다.':
+    result.done?'이 기기의 이미지 '+result.done+'장을 공용 보관함에 올렸습니다. 모든 기기에서 보입니다.':'';
+  })().catch(error=>{sharedMessage.textContent='공용 보관함에 올리지 못했습니다: '+error.message;}).finally(()=>{publishing=null;});
+  return publishing;
  }
  // The device copy a shared photo was published from would otherwise come
  // back as a "device only" photo right after the shared one is deleted.
@@ -351,7 +358,6 @@
   await del(original.id);
  }
  async function removeShared(w,item){
-  if(!canEdit()){$('detail-status').textContent='공용 이미지는 관리자 계정만 삭제할 수 있습니다.';return;}
   if(!confirm('공용 보관함에서 삭제하면 모든 기기에서 이 이미지가 사라집니다. 삭제할까요?'))return;
   imageLock(true);
   try{
@@ -931,18 +937,15 @@
   $('wv-memory-search-results').replaceChildren();
  }
 
- // Shared library: account panel summary and the administrator's publish buttons.
- const publishOne=$('wv-shared-publish-one'),publishAll=$('wv-shared-publish-all');
+ // Shared library: account panel summary and the retry button of one photo.
+ const publishOne=$('wv-shared-publish-one');
  const sharedState=$('wv-shared-state'),sharedMessage=$('wv-shared-message');
  function describeAccount(){
-  const on=sharedOn(),edit=canEdit();
-  sharedState.hidden=!on;publishAll.hidden=!edit;$('wv-cloud-intro').hidden=on;
+  const on=sharedOn();
+  sharedState.hidden=!on;$('wv-cloud-intro').hidden=on;
   if(!on)return;
   sharedState.textContent='공용 이미지 '+shared.count+'장 · 모든 기기에서 로그인 없이 같은 이미지를 봅니다.';
-  $('cloud-status').textContent=edit?'관리자 로그인됨 · 공용 이미지 편집':cloudUser?'로그인됨 · 공용 이미지 보기':'로그인 전 · 공용 이미지 보기';
-  if(cloudUser)$('cloud-user').textContent=cloudUser.email+(edit?
-   ' · 관리자 계정입니다. 추가·삭제한 이미지는 모든 기기에 반영됩니다.':
-   ' · 공용 이미지는 보기만 할 수 있습니다.');
+  $('cloud-status').textContent=cloudUser?'로그인됨 · 모든 기기에서 공유 중':'로그인 없이 모든 기기에서 공유 중';
  }
  publishOne.addEventListener('click',async()=>{
   const w=active,item=wordItems.find(x=>x.id===selectedId);
@@ -962,27 +965,12 @@
   }catch(error){if(current(w))$('detail-status').textContent=error.message;}
   finally{imageLock(false);publishOne.disabled=false;}
  });
- publishAll.addEventListener('click',async()=>{
-  if(!canEdit()||imageBusy)return;
-  publishAll.disabled=true;
-  try{
-   sharedMessage.textContent='이 기기의 이미지를 확인하는 중…';
-   await discoverLegacy();
-   const records=(await all()).filter(x=>mine(x)&&!shared.isPublished(x));
-   if(!records.length){sharedMessage.textContent='공용 보관함에 올릴 새 이미지가 없습니다.';return;}
-   const result=await publish(records,(done,total)=>{sharedMessage.textContent=done+' / '+total+'장 올리는 중…';});
-   sharedMessage.textContent='공용 보관함에 '+result.done+'장을 올렸습니다.'+
-    (result.failed?' '+result.failed+'장은 올리지 못했습니다'+(result.reason?' ('+result.reason+')':'')+'. 버튼을 다시 눌러 주세요.':'')+
-    (result.skipped?' 현재 단어장에 없거나 형식이 맞지 않는 '+result.skipped+'장은 제외했습니다.':'')+
-    ' 이 기기의 원본은 그대로 유지됩니다.';
-   await renderArchive();
-  }catch(error){sharedMessage.textContent='공용 보관함에 올리지 못했습니다: '+error.message;}
-  finally{publishAll.disabled=false;}
- });
  document.addEventListener('wordville-auth',describeAccount);
- // The shared list or this account's rights changed: repaint what is on screen.
+ window.addEventListener('online',()=>{shared?.sync(true);publishDevicePhotos();});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)publishDevicePhotos();});
+ // The shared list changed: repaint what is on screen.
  document.addEventListener('wordville-shared-changed',async()=>{
-  describeAccount();
+  describeAccount();publishDevicePhotos();
   const w=active;
   if(w&&current(w)&&!imageBusy){
    const items=await wordPhotos(w);
@@ -996,9 +984,8 @@
  describeAccount();
 
  globalThis.WordvilleGallery={mount,addFiles,removeCurrent,clear,renderArchive,
-  // The private single-image sync button is not offered to an administrator,
-  // whose images go to the shared library instead.
-  isPrimarySelected:()=>!!active&&selectedId===key(active)&&!(sharedOn()&&canEdit()),
+  // The private single-image sync button is not needed with the shared library.
+  isPrimarySelected:()=>!!active&&selectedId===key(active)&&!sharedOn(),
   get selectedId(){return selectedId;},
   getAll:all};
 })();
