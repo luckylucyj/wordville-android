@@ -1,5 +1,5 @@
-/* Shared memory images: one server library that every device shows, signed in
- * or not. Only accounts listed in wordville_editors can add or delete.
+/* Shared memory images: one server library that every device shows and edits,
+ * signed in or not. Deleting only hides a photo; the server keeps the file.
  * The private per-account image sync and the personal backup are unchanged.
  * Until server/shared-images.sql has been applied, `active` stays false and the
  * memory album keeps working exactly as before.
@@ -7,16 +7,26 @@
 (() => {
  'use strict';
  const M=globalThis.WordvilleSharedModel;
- const client=globalThis.WordvilleCloud;
+ const client=globalThis.WordvilleSharingAllowed?.(globalThis.WordvilleCloudConfig?.url)?globalThis.WordvilleCloud:null;
  const BUCKET=globalThis.WordvilleCloudConfig?.sharedBucket||'wordville-shared';
- const TABLE='wordville_shared_photos',EDITORS='wordville_editors';
- const COLUMNS='id,word_id,object_path,mime_type,byte_size,saved_at,source,source_url,license,author,is_primary,origin_id';
- const ENABLED_KEY='wordville.shared-gallery.enabled.v1';
+ const TABLE='wordville_shared_photos';
+ const COLUMNS='id,word_id,object_path,mime_type,byte_size,saved_at,source,source_url,license,author,is_primary,origin_id,checksum,deleted_at';
+ const ENABLED_KEY='wordville.shared-gallery.enabled.v1',KNOWN_KEY='wordville.shared-gallery.known.v1';
  const DATABASE='wordville-shared-photos-v1';
  const PAGE=1000,SYNC_GAP=60000,RETRY_GAP=15000;
- let items=[],enabled=false,userId='',editor=false,nextSync=0,running=null,connection=null,pendingEvent=false,authSerial=0;
+ // items includes deleted photos, which are never shown.
+ let items=[],known={},enabled=false,nextSync=0,running=null,connection=null,pendingEvent=false;
  const downloads=new Map();
  try{enabled=localStorage.getItem(ENABLED_KEY)==='1';}catch{}
+ // Device photos whose picture was already on the server under another id.
+ try{known=JSON.parse(localStorage.getItem(KNOWN_KEY)||'{}')||{};}catch{}
+ const knownKey=(id,size)=>id+'|'+size;
+ function remember(meta,file,item){
+  if(!meta.originId||item.originId===meta.originId)return;
+  known[knownKey(meta.originId,file.size)]=item.sharedId;
+  try{localStorage.setItem(KNOWN_KEY,JSON.stringify(known));}catch{}
+ }
+ const live=()=>items.filter(item=>!item.deleted);
 
  // Device cache: the photo list, and each image file once it has been viewed.
  function database(){
@@ -48,7 +58,7 @@
  });
  // Replace the list, and drop cached files of photos deleted on the server.
  const replaceRows=rows=>transaction(['rows','blobs'],'readwrite',tx=>{
-  const list=tx.objectStore('rows'),files=tx.objectStore('blobs'),keep=new Set(rows.map(row=>row.id));
+  const list=tx.objectStore('rows'),files=tx.objectStore('blobs'),keep=new Set(rows.filter(row=>!row.deleted_at).map(row=>row.id));
   list.clear();
   for(const row of rows)list.put(row);
   const keys=files.getAllKeys();
@@ -56,9 +66,6 @@
  });
  const putRow=(row,blob)=>transaction(['rows','blobs'],'readwrite',tx=>{
   tx.objectStore('rows').put(row);tx.objectStore('blobs').put(blob,row.id);
- });
- const dropRow=id=>transaction(['rows','blobs'],'readwrite',tx=>{
-  tx.objectStore('rows').delete(id);tx.objectStore('blobs').delete(id);
  });
  const readBlob=id=>transaction('blobs','readonly',(tx,done)=>{
   const request=tx.objectStore('blobs').get(id);request.onsuccess=()=>done(request.result);
@@ -72,7 +79,8 @@
   pendingEvent=true;
   setTimeout(()=>{pendingEvent=false;document.dispatchEvent(new Event('wordville-shared-changed'));},0);
  }
- const canEdit=()=>enabled&&editor&&!!userId&&!!client;
+ const canEdit=()=>enabled&&!!client;
+ const sha256=async file=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()))).map(b=>b.toString(16).padStart(2,'0')).join('');
 
  // Photos already listed on this device show immediately, even offline.
  const ready=(async()=>{
@@ -113,23 +121,6 @@
   return running;
  }
 
- // Only the server decides who may write; this lookup just shapes the screen.
- async function identify(id){
-  id=typeof id==='string'?id:'';
-  if(id===userId)return;
-  userId=id;
-  const serial=++authSerial;
-  editor=false;
-  if(id&&client){
-   try{
-    const {data,error}=await client.from(EDITORS).select('user_id').eq('user_id',id).limit(1);
-    if(serial!==authSerial)return;
-    editor=!error&&Array.isArray(data)&&data.some(row=>row.user_id===id);
-   }catch{if(serial!==authSerial)return;}
-  }
-  announce();
- }
-
  function blob(item){
   if(!item?.shared)return Promise.reject(new Error('공용 이미지가 아닙니다.'));
   const waiting=downloads.get(item.sharedId);
@@ -151,20 +142,44 @@
   return job;
  }
 
- // Returns the new photo, or null when another device already published it.
+ // Deleting and bringing back are the only changes the server accepts.
+ async function mark(item,deletedAt){
+  const {data,error}=await client.from(TABLE).update({deleted_at:deletedAt}).eq('id',item.sharedId).select(COLUMNS);
+  const next=error?null:M.normalize(data?.[0]);
+  if(!next)throw new Error(error?brief(error):'서버에서 이미지를 찾지 못했습니다.');
+  items=M.order([...items.filter(existing=>existing.id!==item.id),next]);
+  try{await transaction(['rows','blobs'],'readwrite',tx=>{
+   tx.objectStore('rows').put({...data[0],id:item.sharedId});
+   if(next.deleted)tx.objectStore('blobs').delete(item.sharedId);
+  });}catch{}
+  announce();
+  return next;
+ }
+ // The same picture is already listed. Copying a device photo never brings back
+ // a deleted one; choosing the picture again does.
+ async function reuse(item,file,meta){
+  remember(meta,file,item);
+  if(!item.deleted)return item;
+  return meta.automatic?null:mark(item,null);
+ }
+ // Returns the listed photo, or null when it had been deleted on another device.
  async function add(word,file,meta={}){
-  if(!canEdit())throw new Error('관리자 계정으로 로그인해야 공용 이미지를 추가할 수 있습니다.');
-  const id=crypto.randomUUID();
-  const row=M.insertRow(id,word?.id,file,meta);
-  const storage=client.storage.from(BUCKET);
-  const uploaded=await storage.upload(row.object_path,file,{contentType:file.type,cacheControl:'31536000',upsert:false});
+  if(!canEdit())throw new Error('공용 보관함에 연결되지 않았습니다.');
+  const id=crypto.randomUUID(),checksum=await sha256(file);
+  const row=M.insertRow(id,word?.id,file,{...meta,checksum});
+  const existing=M.twin(items,row.word_id,checksum);
+  if(existing)return reuse(existing,file,meta);
+  const uploaded=await client.storage.from(BUCKET).upload(row.object_path,file,{contentType:file.type,cacheControl:'31536000',upsert:false});
   if(uploaded.error)throw new Error('공용 보관함에 올리지 못했습니다: '+brief(uploaded.error));
   const saved=await client.from(TABLE).insert(row).select(COLUMNS);
   const item=saved.error?null:M.normalize(saved.data?.[0]);
   if(!item){
-   // Never leave a file behind that the list does not mention.
-   try{await storage.remove([row.object_path]);}catch{}
-   if(saved.error?.code==='23505'){await sync(true);return null;}
+   if(saved.error?.code==='23505'){
+    // Another device added the same picture a moment ago.
+    await sync(true);
+    const other=M.twin(items,row.word_id,checksum);
+    if(other)return reuse(other,file,meta);
+   }
    throw new Error('공용 보관함 목록에 기록하지 못했습니다: '+brief(saved.error));
   }
   items=M.order([...items.filter(existing=>existing.id!==item.id),item]);
@@ -172,26 +187,13 @@
   announce();
   return item;
  }
-
  async function remove(item){
-  if(!canEdit())throw new Error('관리자 계정으로 로그인해야 공용 이미지를 삭제할 수 있습니다.');
+  if(!canEdit())throw new Error('공용 보관함에 연결되지 않았습니다.');
   if(!item?.shared)throw new Error('공용 이미지가 아닙니다.');
-  const {data,error}=await client.from(TABLE).delete().eq('id',item.sharedId).select('id');
-  if(error)throw new Error('공용 보관함에서 삭제하지 못했습니다: '+brief(error));
-  if(!Array.isArray(data)||!data.length){
-   // The server silently skips rows this account may not delete.
-   await sync(true);
-   if(items.some(existing=>existing.id===item.id))throw new Error('삭제 권한이 없습니다. 관리자 계정인지 확인해 주세요.');
-   return;
-  }
-  try{await client.storage.from(BUCKET).remove([item.path]);}catch{}
-  items=items.filter(existing=>existing.id!==item.id);
-  try{await dropRow(item.sharedId);}catch{}
-  announce();
+  try{await mark(item,new Date().toISOString());}
+  catch(error){throw new Error('공용 보관함에서 삭제하지 못했습니다: '+error.message);}
  }
 
- document.addEventListener('wordville-auth',event=>{identify(event.detail?.id);});
- client?.auth.getSession().then(({data})=>identify(data.session?.user?.id)).catch(()=>{});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync();});
  sync(true);
 
@@ -199,8 +201,12 @@
   ready,sync,blob,add,remove,
   get active(){return enabled;},
   get canEdit(){return canEdit();},
-  get count(){return items.length;},
-  list:wordIds=>wordIds?M.forWord(items,wordIds):items.slice(),
-  isPublished:record=>M.isPublished(items,record)
+  get count(){return live().length;},
+  list:wordIds=>wordIds?M.forWord(live(),wordIds):live(),
+  isPublished:record=>{
+   if(M.isPublished(items,record))return true;
+   const id=known[knownKey(record?.id,record?.blob?.size)];
+   return !!id&&items.some(item=>item.sharedId===id);
+  }
  };
 })();
