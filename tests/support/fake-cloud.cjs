@@ -70,7 +70,8 @@ function sharedData(){
  return data;
 }
 
-/* options.rest(context) may answer /rest/v1 calls; return undefined for 404. */
+/* state.interrupt({method,key}) returning true drops the connection, like a lost signal.
+ * options.rest(context) may answer /rest/v1 calls; return undefined for 404. */
 async function start(options={}){
  const files=new Map(),log=[];
  const state={files,log,down:false,refuseUploads:''};
@@ -88,10 +89,18 @@ async function start(options={}){
     const answer=await options.rest?.({state,request,url,body,user,table:url.pathname.slice(9),json});
     return answer===undefined&&!response.writableEnded?json(404,{code:'PGRST205',message:'missing table'}):undefined;
    }
+   const listing=/^\/storage\/v1\/object\/list\/([^/]+)$/.exec(url.pathname);
+   if(listing){
+    const {prefix='',limit=100,offset=0}=JSON.parse(body.toString()||'{}'),folder=listing[1]+'/'+prefix+'/';
+    if(!user||!prefix.startsWith(user))return json(200,[]);
+    const names=[...files.keys()].filter(key=>key.startsWith(folder)&&!key.slice(folder.length).includes('/')).sort().slice(offset,offset+limit);
+    return json(200,names.map(key=>({name:key.slice(folder.length),id:key,created_at:files.get(key).at,updated_at:files.get(key).at,metadata:{size:files.get(key).body.length}})));
+   }
    const object=/^\/storage\/v1\/object\/([^/]+)(?:\/(.+))?$/.exec(url.pathname);
    if(object){
     const bucket=object[1],name=decodeURIComponent(object[2]||''),key=bucket+'/'+name;
     const shared=bucket==='wordville-shared';
+    if(state.interrupt?.({method:request.method,key}))return response.destroy();
     const allowed=shared||(!!user&&name.startsWith(user+'/'));
     if(request.method==='GET'){
      const file=files.get(key);
@@ -102,7 +111,7 @@ async function start(options={}){
      if(!allowed||user&&state.refuseUploads===user)return json(400,{statusCode:'403',error:'Unauthorized',message:'new row violates row-level security policy'});
      if(files.has(key)&&(shared||request.headers['x-upsert']!=='true'))return json(400,{statusCode:'409',error:'Duplicate',message:'The resource already exists'});
      const upload=multipart(body,request.headers['content-type']);
-     files.set(key,{body:upload.file,type:upload.type,cacheControl:upload.cacheControl,etag:'"'+Math.random().toString(36).slice(2)+'"'});
+     files.set(key,{body:upload.file,type:upload.type,cacheControl:upload.cacheControl,etag:'"'+Math.random().toString(36).slice(2)+'"',at:new Date().toISOString()});
      return json(200,{Key:key,Id:key});
     }
     if(request.method==='DELETE'){
@@ -138,7 +147,13 @@ async function device(browser,cloud,{user='',viewport={width:390,height:844},err
  await loaded(page);
  return page;
 }
-const loaded=page=>page.waitForFunction(()=>globalThis.WordvilleRecordSync&&globalThis.WordvilleStudy&&words.length>0&&db&&!globalThis.WordvilleRestoring,null,{timeout:45000});
+// The app creates its stores while starting. A test that opens one before that
+// would leave an empty database behind.
+const STORES=['wordville-memory','wordville-memory-album-v1','wordville-thought-notes-v1','wordville-record-sync-v1'];
+const loaded=async page=>{
+ await page.waitForFunction(()=>globalThis.WordvilleRecordSync&&globalThis.WordvilleStudy&&words.length>0&&db&&!globalThis.WordvilleRestoring,null,{timeout:45000});
+ await until(page,async names=>{const made=(await indexedDB.databases()).map(item=>item.name);return names.every(name=>made.includes(name));},STORES,'the stores of the app');
+};
 /* Leave the app and come back, as when switching apps on a phone. */
 async function away(page){
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});

@@ -38,7 +38,39 @@
  const sharedOn=()=>!!shared?.active;
  const canEdit=()=>!!shared?.canEdit;
  const hiddenLocally=item=>sharedOn()&&shared.isPublished(item);
- const mine=item=>item.ownerId===owner()||item.ownerId==='';
+ // Signed out, the album shows every photo that is on this device.
+ const mine=item=>!owner()||item.ownerId===owner()||item.ownerId==='';
+ // The app itself keeps undated copies of some photos (the old single image, and
+ // once more per account). A photo and such copies are shown and deleted as one;
+ // a picture that was added twice stays two photos.
+ const looksOf=item=>item.blob?[item.wordId,item.blob.size,item.blob.type].join('|'):item.id;
+ const samples=new Map();
+ // Only photos of one word with equal size and type are compared, by a part of
+ // their content: reading hundreds of whole photos would take too long.
+ async function pictureOf(item){
+  const name=item.id+'|'+looksOf(item);
+  if(!samples.has(name)){
+   const {blob}=item,middle=Math.floor(blob.size/2);
+   const part=blob.size<=12288?blob:new Blob([blob.slice(0,4096),blob.slice(middle,middle+4096),blob.slice(-4096)]);
+   let content;
+   try{content=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await part.arrayBuffer()))).join();}catch{return name;}
+   samples.set(name,looksOf(item)+'|'+content);
+  }
+  return samples.get(name);
+ }
+ async function distinct(items){
+  const alike=new Map(),pictures=new Map();
+  for(const item of items)alike.set(looksOf(item),(alike.get(looksOf(item))||0)+1);
+  const names=await Promise.all(items.map(item=>alike.get(looksOf(item))>1?pictureOf(item):item.id));
+  items.forEach((item,i)=>{if(!pictures.has(names[i]))pictures.set(names[i],[]);pictures.get(names[i]).push(item);});
+  return [...pictures.values()].flatMap(group=>{
+   const copies=group.filter(item=>!item.savedAt),dated=group.filter(item=>item.savedAt);
+   if(!copies.length)return dated;
+   // The main image of the word keeps its place, with the date of its photo.
+   const main=copies.find(item=>item.id.startsWith('legacy:'+ownerKey()+':')),shown=main||dated[0]||copies[0];
+   return [{...shown,savedAt:dated[0]?.savedAt||null,covers:[...copies,...dated.slice(0,1)].filter(item=>item!==shown).map(item=>item.id)},...dated.slice(1)];
+  });
+ }
  let aliasWords=null,aliasIndex=null,wordItems=[],wordSerial=0;
  // Shared photos keep the word id they were saved with, which may now be an alias.
  function wordOf(id){
@@ -170,7 +202,7 @@
   return article;
  }
  async function wordPhotos(w){
-  const local=(await all()).filter(x=>mine(x)&&x.wordId===w.id&&!hiddenLocally(x))
+  const local=(await distinct((await all()).filter(x=>mine(x)&&x.wordId===w.id&&!hiddenLocally(x))))
    .sort((a,b)=>(b.savedAt||'').localeCompare(a.savedAt||''));
   // Shared photos first: they are what every other device shows too.
   return sharedOn()?[...sharedPhotos(Wordville.wordIds(w)),...local]:local;
@@ -344,7 +376,10 @@
  async function forgetOriginal(w,item){
   if(!item.originId)return;
   const original=(await all()).find(x=>x.id===item.originId&&x.blob?.size===item.size);
-  if(!original)return;
+  if(original)await forget(w,original);
+ }
+ // Deletes one stored copy, including the old single image it was made from.
+ async function forget(w,original){
   const legacy=/^legacy:([^:]+):/.exec(original.id);
   if(legacy){
    const scope=legacy[1]==='local'?'':legacy[1];
@@ -388,6 +423,7 @@
     for(const alias of Wordville.wordIds(w))await imageAction('delete',localImageKey(alias,user));
    }
    if(id)await del(id);
+   if(picked?.covers?.length)for(const copy of await all())if(picked.covers.includes(copy.id))await forget(w,copy);
    if(current(w)){
     const items=await wordPhotos(w);
     await showSelected(w,items[0]||null);
@@ -409,15 +445,15 @@
   const existing=new Set((await all()).map(item=>item.id));
   for(const storedKey of found){
    if(typeof storedKey!=='string')continue;
-   const username=owner();
-   if(username?!storedKey.startsWith(username+'/'):storedKey.includes('/'))continue;
-   const wordId=username?storedKey.slice(username.length+1):storedKey;
-   const word=words.find(w=>Wordville.wordIds(w).includes(wordId));
-   if(!word||existing.has(key(word)))continue;
+   const username=owner(),slash=storedKey.indexOf('/'),scope=slash<0?'':storedKey.slice(0,slash);
+   if(username&&scope!==username)continue;
+   const wordId=storedKey.slice(slash+1);
+   const word=words.find(w=>Wordville.wordIds(w).includes(wordId)),id=word&&'legacy:'+(scope||'local')+':'+word.id;
+   if(!word||existing.has(id))continue;
    const blob=await imageAction('get',storedKey);
    if(!blob)continue;
-   await put(record(word,blob,{savedAt:null,source:'기존 저장 이미지'},key(word)));
-   existing.add(key(word));
+   await put({...record(word,blob,{savedAt:null,source:'기존 저장 이미지'},id),ownerId:scope});
+   existing.add(id);
   }
  }
  async function renderArchive(){
@@ -429,7 +465,7 @@
   let items;
   try{
    await shared?.ready;await discoverLegacy();
-   items=(await all()).filter(x=>mine(x)&&!hiddenLocally(x));
+   items=await distinct((await all()).filter(x=>mine(x)&&!hiddenLocally(x)));
    if(sharedOn())items=[...sharedPhotos(),...items];
   }
   catch(e){$('wv-gallery-total').textContent='보관함을 열지 못했습니다: '+e.message;return;}
@@ -966,6 +1002,8 @@
   finally{imageLock(false);publishOne.disabled=false;}
  });
  document.addEventListener('wordville-auth',describeAccount);
+ // Photos of the account were just saved on this device.
+ document.addEventListener('wordville-photos-arrived',()=>{if(!$('wv-gallery-view').hidden)renderArchive();});
  window.addEventListener('online',()=>{shared?.sync(true);publishDevicePhotos();});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)publishDevicePhotos();});
  // The shared list changed: repaint what is on screen.

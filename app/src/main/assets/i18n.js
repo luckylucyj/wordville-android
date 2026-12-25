@@ -307,6 +307,8 @@ const lines=[
 ["로그인 후 백업 상태 확인","Check backup after login","登录后检查备份","ログイン後にバックアップを確認"],
 ["☁️ 지금 전체 백업","☁️ Back up everything","☁️ 立即完整备份","☁️ 今すぐ全件バックアップ"],
 ["↩️ 서버에서 전체 복원","↩️ Restore from server","↩️ 从服务器完整恢复","↩️ サーバーから全件復元"],
+["🧹 서버의 예전 사진 파일 정리","🧹 Clean up old photo files on server","🧹 清理服务器上的旧照片文件","🧹 サーバーの古い写真ファイルを整理"],
+["사진은 용량을 줄인 사본으로 서버에 저장하고, 이 기기에는 원본을 그대로 둡니다. 도중에 앱을 나가도 다음에 이어서 올립니다.","Photos are stored on the server as smaller copies; the originals stay on this device. If you leave the app midway, the upload continues next time.","照片以较小的副本保存到服务器，原图保留在本设备。中途离开应用，下次会继续上传。","写真は容量を減らしたコピーをサーバーに保存し、元の写真はこの端末に残します。途中でアプリを離れても、次回続きからアップロードします。"],
 ["백업 준비 중…","Preparing backup…","正在准备备份…","バックアップ準備中…"],
 ["기억 이미지 여러 장 선택 · 각 5MB 이하","Select memory images · Up to 5 MB each","选择多张记忆图片 · 每张不超过5MB","記憶画像を複数選択・各5MB以下"],
 ["뜻 보기","Show meaning","显示释义","意味を表示"],

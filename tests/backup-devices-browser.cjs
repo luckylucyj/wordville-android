@@ -29,6 +29,8 @@ const photo=(page,index,id,extra,type='image/png')=>page.evaluate(async({index,i
   tx.oncomplete=ok;tx.onerror=()=>no(tx.error);});db.close();
 },{index,id,extra,type,data:PNG});
 const album=page=>page.evaluate(async()=>(await WordvilleGallery.getAll()).map(x=>x.wordId+':'+x.blob.size).sort());
+// On a new device the photos follow a moment after the records.
+const holds=(page,count)=>until(page,async count=>!globalThis.WordvilleRestoring&&(await WordvilleGallery.getAll()).length===count,count,count+' photos');
 const drop=(page,index)=>page.evaluate(async index=>{
  const db=await new Promise(ok=>{const r=indexedDB.open('wordville-memory-album-v1',1);r.onsuccess=()=>ok(r.result);});
  const item=(await WordvilleGallery.getAll()).find(x=>x.wordId===words[index].id);
@@ -47,7 +49,7 @@ const drop=(page,index)=>page.evaluate(async index=>{
   await earn(one,10);await photo(one,0,'photo:local:a:1','one');
   assert.match(await press(one),/백업 완료/);
   const two=await device(id);
-  await reaches(two,10);assert.equal((await album(two)).length,1);
+  await reaches(two,10);await holds(two,1);
   await earn(two,40);await photo(two,1,'photo:local:b:1','two!');
   assert.match(await press(two),/백업 완료/);
   // The first device stayed open. Its automatic backup and its button both failed from here on.
@@ -87,7 +89,7 @@ const drop=(page,index)=>page.evaluate(async index=>{
   server.files.delete('wordville-backups/'+snapshot(id).photos.find(x=>x.id==='photo:local:lost:1').file);
   const fresh=await device(id);
   await reaches(fresh,10);
-  assert.equal((await album(fresh)).length,1);
+  await holds(fresh,1);
   await until(fresh,()=>/아직 없는 이미지 1장/.test(document.getElementById('wv-backup-state').textContent),null,'the missing photo is reported');
   assert.match(await press(fresh),/백업 완료/);
   assert.equal(snapshot(id).photos.length,2,'a photo that could not be read is not dropped from the backup');
@@ -104,10 +106,12 @@ const drop=(page,index)=>page.evaluate(async index=>{
   await earn(page,30);await photo(page,0,'legacy:local:same','guest');await photo(page,1,'photo:local:g:1','guest');
   await page.evaluate(([key,value])=>localStorage.setItem(key,value),[server.authKey,cloud.session(id,'someone@wordville.test')]);
   await page.reload();await reaches(page,100);
-  assert.equal((await album(page)).length,3);
+  await holds(page,3);
   await until(page,()=>/백업(과 연결| 완료)/.test(document.getElementById('wv-backup-message').textContent));
   assert.equal(snapshot(id).photos.length,3);
-  assert.equal(new Set(snapshot(id).photos.map(x=>x.file)).size,3);
+  // Two different pictures under one id are two files; the guest's picture, used for two words, is one.
+  assert.equal(new Set(snapshot(id).photos.map(x=>x.file)).size,2);
+  assert.ok(snapshot(id).photos.every(x=>x.file.endsWith('/'+x.checksum+'.png')&&server.files.has('wordville-backups/'+x.file)));
   assert.equal(stored(id),100,'totals from before the first sign-in are not added up');
   // A refused upload is still reported as what it is.
   server.state.refuseUploads=id;await earn(page,1);
