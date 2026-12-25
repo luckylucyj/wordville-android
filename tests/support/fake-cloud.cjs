@@ -147,7 +147,13 @@ async function device(browser,cloud,{user='',viewport={width:390,height:844},err
  await loaded(page);
  return page;
 }
-const loaded=page=>page.waitForFunction(()=>globalThis.WordvilleRecordSync&&globalThis.WordvilleStudy&&words.length>0&&db&&!globalThis.WordvilleRestoring,null,{timeout:45000});
+// The app creates its stores while starting. A test that opens one before that
+// would leave an empty database behind.
+const STORES=['wordville-memory','wordville-memory-album-v1','wordville-thought-notes-v1','wordville-record-sync-v1'];
+const loaded=async page=>{
+ await page.waitForFunction(()=>globalThis.WordvilleRecordSync&&globalThis.WordvilleStudy&&words.length>0&&db&&!globalThis.WordvilleRestoring,null,{timeout:45000});
+ await until(page,async names=>{const made=(await indexedDB.databases()).map(item=>item.name);return names.every(name=>made.includes(name));},STORES,'the stores of the app');
+};
 /* Leave the app and come back, as when switching apps on a phone. */
 async function away(page){
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});Object.defineProperty(document,'visibilityState',{value:'hidden',configurable:true});document.dispatchEvent(new Event('visibilitychange'));});
