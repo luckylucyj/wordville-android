@@ -2,7 +2,7 @@
 # Capture a visual-QA artifact without overriding a passed instrumentation suite.
 # The Android test itself already checks that PixelCopy generated a valid, large PNG.
 set -uo pipefail
-SCREENSHOT="/sdcard/Android/data/com.wordville.app.village.vocabulary.safeinstall/files/wordville-map-emulator.png"
+SCREENSHOT="/sdcard/Android/data/com.wordville.app.village.vocabulary.stable/files/wordville-map-emulator.png"
 TARGET="wordville-map-emulator.png"
 captured=false
 
