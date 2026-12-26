@@ -177,31 +177,27 @@ public class VillageSmokeTest {
    Thread.sleep(100);
   }
   assertEquals("true",eval(web,"!document.getElementById('wv-dictionary-paste').disabled"));
-  // Android emulator occasionally reports a transient, OS-owned focus state
-  // after PixelCopy or the keyboard. Request foreground focus, but assert the
-  // observable clipboard paste result below rather than a timing-sensitive flag.
-  for(int focusAttempt=0;focusAttempt<6;focusAttempt++){
-   AtomicReference<Boolean> focused=new AtomicReference<>(false);
+  // Android lets only the app in the focused window read the clipboard. On a busy emulator
+  // the notification shade or a system dialog can hold the focus, and Wordville then answers
+  // that nothing was copied. Take the focus back and ask again in that case only: any other
+  // answer from a focused Wordville is a failure of the app itself.
+  String paste="";
+  for(int attempt=0;attempt<6;attempt++){
+   takeWindowFocus(inst,activity,web);
    inst.runOnMainSync(()->{
-    web.requestFocus();
-    activity.getWindow().getDecorView().requestFocus();
-    focused.set(web.hasWindowFocus());
+    android.content.ClipboardManager clipboard=activity.getSystemService(android.content.ClipboardManager.class);
+    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Wordville test","dictionary selection"));
    });
-   if(focused.get())break;
-   if(focusAttempt==2)runShell(inst,"input keyevent KEYCODE_WAKEUP");
-   Thread.sleep(250);
+   eval(web,"document.getElementById('wv-dictionary-status').textContent='';if(document.getElementById('wv-dictionary-editor').hidden)document.getElementById('wv-dictionary-toggle').click();document.getElementById('wv-dictionary-paste').click()");
+   for(int i=0;i<30;i++){
+    paste=eval(web,"document.getElementById('wv-dictionary-text').value==='dictionary selection'?'pasted':document.getElementById('wv-dictionary-status').textContent===WordvilleI18n.translate('먼저 사전에서 텍스트를 복사하세요.')?'refused':'no answer'");
+    if(!"\"no answer\"".equals(paste))break;
+    Thread.sleep(100);
+   }
+   if("\"pasted\"".equals(paste)||(!"\"refused\"".equals(paste)&&hasWindowFocus(inst,web)))break;
   }
-  inst.runOnMainSync(()->{
-   android.content.ClipboardManager clipboard=activity.getSystemService(android.content.ClipboardManager.class);
-   clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Wordville test","dictionary selection"));
-  });
-  eval(web,"document.getElementById('wv-dictionary-toggle').click();document.getElementById('wv-dictionary-paste').click()");
-  boolean pasted=false;
-  for(int i=0;i<30;i++){
-   if("true".equals(eval(web,"document.getElementById('wv-dictionary-text').value==='dictionary selection'"))){pasted=true;break;}
-   Thread.sleep(100);
-  }
-  assertTrue("Android clipboard text reaches the current word card",pasted);
+  if(!"\"pasted\"".equals(paste))
+   fail("Android clipboard text reaches the current word card: "+paste+", "+focusedWindow(inst));
   assertEquals("\"night\"",eval(web,"document.getElementById('close-dialog').click();var mode=document.getElementById('village-time-mode');mode.value='night';mode.dispatchEvent(new Event('change'));WordvilleVillage.period"));
   assertEquals("true",eval(web,"WordvilleVillage.select('alex');!document.getElementById('village-dialogue').hidden"));
   assertEquals("true",eval(web,"WordvilleShell.activate('interpretation'); typeof WordvilleInterpretationNative.translate==='function' && !document.getElementById('wv-interpretation-view').hidden"));
@@ -283,10 +279,42 @@ public class VillageSmokeTest {
   awaitResumed(inst,activity,true);
   runShell(inst,"input keyevent KEYCODE_HOME");
   awaitResumed(inst,activity,false);
+  bringToFront(inst,activity);
+  awaitResumed(inst,activity,true);
+ }
+
+ private boolean hasWindowFocus(android.app.Instrumentation inst,WebView web){
+  AtomicReference<Boolean> focused=new AtomicReference<>(false);
+  inst.runOnMainSync(()->focused.set(web.hasWindowFocus()));
+  return focused.get();
+ }
+
+ private void takeWindowFocus(android.app.Instrumentation inst,Activity activity,WebView web) throws Exception {
+  for(int i=0;i<20&&!hasWindowFocus(inst,web);i++){
+   if(i%5==0){
+    runShell(inst,"input keyevent KEYCODE_WAKEUP");
+    runShell(inst,"cmd statusbar collapse");
+    runShell(inst,"am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS");
+    if(i>0)bringToFront(inst,activity);
+   }
+   Thread.sleep(250);
+  }
+  inst.runOnMainSync(()->{
+   web.requestFocus();
+   activity.getWindow().getDecorView().requestFocus();
+  });
+ }
+
+ private String focusedWindow(android.app.Instrumentation inst) throws java.io.IOException {
+  for(String line:runShell(inst,"dumpsys window").split("\n"))
+   if(line.contains("mCurrentFocus"))return line.trim();
+  return "no focused window";
+ }
+
+ private void bringToFront(android.app.Instrumentation inst,Activity activity) throws java.io.IOException {
   String result=runShell(inst,"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER"
     +" -f 0x30020000 -n "+activity.getComponentName().flattenToString());
   assertFalse(result,result.contains("Error"));
-  awaitResumed(inst,activity,true);
  }
 
  private void awaitResumed(android.app.Instrumentation inst,Activity activity,boolean expected)
