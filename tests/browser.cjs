@@ -799,9 +799,17 @@ const assert = require('node:assert/strict');
   await page.locator('#wv-bottom-dock [data-screen="town"]').click();
   if(await page.locator('#wv-map-tool-panel').isHidden())await page.locator('#wv-map-tools').click();
   await page.locator('#wv-schedule-hour').selectOption('18');
-  await page.waitForFunction(()=>document.querySelector('#village-feed').textContent.includes('말로 다 표현하기 어려울 만큼 네가 좋아'));
-  await page.evaluate(()=>WordvilleVillage.select('madoka'));
-  assert.match(await page.locator('#resident-english').textContent(),/I like you too, Homura/);
+  // From 18:00 on the real clock the feed already holds this meeting, so its text does
+  // not tell that the preview has started. Wait for the conversation itself, and read it
+  // in the same task: it ends after seven seconds and another meeting may replace it.
+  const confession=await (await page.waitForFunction(()=>{
+    const madoka=WordvilleVillage.residents.find(p=>p.id==='madoka');
+    if(madoka.scheduleHour!==18||madoka.partner!=='homura'||!(madoka.chat>0))return null;
+    WordvilleVillage.select('madoka');
+    return {feed:document.getElementById('village-feed').textContent,answer:document.getElementById('resident-english').textContent};
+  })).jsonValue();
+  assert.ok(confession.feed.includes('말로 다 표현하기 어려울 만큼 네가 좋아'),confession.feed);
+  assert.match(confession.answer,/I like you too, Homura/);
   await page.locator('#wv-bottom-dock [data-screen="town"]').click();
   if(await page.locator('#wv-map-tool-panel').isHidden())await page.locator('#wv-map-tools').click();
   await page.locator('#wv-schedule-hour').selectOption('17');
@@ -931,6 +939,8 @@ const assert = require('node:assert/strict');
    assert.equal(await bookmark.locator('.word strong').first().innerText(),'fatigue');
    assert.equal(await bookmark.evaluate(()=>JSON.parse(localStorage.getItem('wordville.word-tab.view.v1')).day),'30');
    await bookmark.locator('#search').fill('');
+   // The list follows the search field after a short delay and then returns to page one.
+   await bookmark.waitForFunction(()=>document.querySelectorAll('.word').length>1);
    await bookmark.locator('#day-filter').selectOption('');
    await bookmark.locator('#next-page').click();
    assert.match(await bookmark.locator('#page-info').innerText(),/^2 \/ /);
