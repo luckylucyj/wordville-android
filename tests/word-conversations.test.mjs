@@ -6,7 +6,7 @@ import '../app/src/main/assets/word-conversations.js';
 const words=JSON.parse(readFileSync(new URL('../app/src/main/assets/words.json',import.meta.url),'utf8'));
 const conversations=globalThis.WordvilleConversations;
 test('all source vocabulary entries provide 10 unique two-person dialogues offline',()=>{
- assert.equal(words.length,5620);
+ assert.equal(words.length,5621);
  for(const w of words){
   const cards=conversations.get(w,w.days.find(d=>d>0) ?? 0);
   assert.equal(cards.length,10,w.word+' conversation count');

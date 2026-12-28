@@ -25,6 +25,8 @@ test('OCR regressions preserve correct spelling, numerals and source ownership',
  assert.doesNotMatch(find('fair').meaning,/하락/);
  assert.match(find('effect').meaning,/가져오다/);
  assert.match(find('representative').meaning,/대리의/);
+ assert.deepEqual(find('across from').days,[26]);
+ assert.deepEqual(find('across from').pdfPages,[443]);
 });
 test('merged IDs preserve legacy learning, images and concepts without rewards or deletion',()=>{
  const effect=find('effect'),old=effect.aliases[0];
