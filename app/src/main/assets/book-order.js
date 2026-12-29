@@ -10,7 +10,9 @@ const EXPECTED={0:'reservation',1:'invoice',2:'deadline',100:'voca-part-time',10
 let mapped=null,globalRanks=null,status='not-loaded';
 function prepare(words){
  mapped=null;globalRanks=null;status='not-loaded';
- if(!Array.isArray(words)||words.length!==5621)return status='data-version-mismatch',false;
+ const BASE_LEN=5621;
+ if(!Array.isArray(words)||words.length<BASE_LEN)return status='data-version-mismatch',false;
+ for(let i=BASE_LEN;i<words.length;i++)if(!words[i]?.userAdded)return status='data-version-mismatch',false;
  for(const [index,id] of Object.entries(EXPECTED))if(words[Number(index)]?.id!==id)return status='data-version-mismatch',false;
  let binary;
  try{binary=atob(INDEX_B64);}catch{return status='invalid-order-data',false;}
@@ -23,11 +25,31 @@ function prepare(words){
    for(let rank=0;rank<COUNTS[day];rank++){
     const k=offset++*2,i=binary.charCodeAt(k)|(binary.charCodeAt(k+1)<<8);
     const w=words[i];
-    if(!w||!w.days?.includes(day)||m.has(w.id))throw Error('order membership mismatch');
-    m.set(w.id,rank);
+    if(!w||(!w.userEdited&&!w.days?.includes(day))||m.has(w.id))throw Error('order membership mismatch');
+    if(w.days?.includes(day))m.set(w.id,rank);
    }
-   if(m.size!==COUNTS[day])throw Error('incomplete day');
+   if(m.size!==COUNTS[day]&&!words.some(w=>w.userEdited))throw Error('incomplete day');
    dayMaps[day]=m;
+  }
+  // Place user-added words (and existing words newly linked to a Day) at their PDF page position.
+  for(let day=0;day<=30;day++){
+   const m=dayMaps[day];
+   const extras=words.filter(w=>(w.userAdded||w.userEdited)&&w.days?.includes(day)&&!m.has(w.id));
+   if(!extras.length)continue;
+   const ordered=[...m.entries()].sort((a,b)=>a[1]-b[1]).map(([id])=>words[firstIndexes.get(id)]);
+   for(const extra of extras){
+    const page=(extra.pdfPages||[])[0]||Infinity;
+    let insertAt=ordered.length;
+    for(let idx=0;idx<ordered.length;idx++){
+     const p=(ordered[idx]?.pdfPages||[]).find(n=>n>=page)||Infinity;
+     if(p>page||(p===page&&String(ordered[idx].word||'').toLowerCase()>String(extra.word||'').toLowerCase())){
+      insertAt=idx;break;
+     }
+    }
+    ordered.splice(insertAt,0,extra);
+   }
+   m.clear();
+   ordered.forEach((w,rank)=>m.set(w.id,rank));
   }
   for(let day=1;day<=30;day++)for(const [id,rank] of dayMaps[day])if(!all.has(id))all.set(id,[day,rank]);
   for(const [id,rank] of dayMaps[0])if(!all.has(id))all.set(id,[31,rank]);

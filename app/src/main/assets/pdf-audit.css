@@ -1,0 +1,60 @@
+/* Wordville PDF vocabulary verification & adjustment screen */
+.wv-pdf-audit-view{max-width:780px;margin:0 auto;padding:12px 12px 96px;display:flex;flex-direction:column;gap:12px;}
+.wv-pdf-audit-view[hidden]{display:none;}
+.wv-pdf-audit-header{background:#fff8ea;border:2px solid #b88b5a;border-radius:14px;padding:14px 16px;box-shadow:0 2px 0 #d8be98;}
+.wv-pdf-audit-header h2{margin:0 0 6px;font-size:1.18rem;color:#4a2f1a;}
+.wv-pdf-audit-header p{margin:0;font-size:.9rem;color:#6b4d32;line-height:1.45;}
+.wv-pdf-card{background:#fffaf0;border:2px solid #c69f73;border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px;}
+.wv-pdf-card h3{margin:0;font-size:1rem;color:#4a2f1a;}
+.wv-pdf-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.wv-pdf-row label{display:flex;flex-direction:column;gap:4px;font-size:.84rem;color:#5c3f24;flex:1 1 120px;}
+.wv-pdf-row input,.wv-pdf-row select,.wv-pdf-textarea{padding:9px 10px;border:1.5px solid #bfa07a;border-radius:10px;background:#fff;color:#3b2513;font-size:.92rem;min-height:40px;box-sizing:border-box;width:100%;}
+.wv-pdf-textarea{min-height:92px;resize:vertical;font-family:inherit;line-height:1.45;}
+.wv-pdf-btn{padding:9px 14px;border-radius:10px;border:1.5px solid #8a623c;background:#f5e4c8;color:#472c16;font-weight:700;font-size:.9rem;min-height:40px;cursor:pointer;}
+.wv-pdf-btn:hover{background:#eed5ad;}
+.wv-pdf-btn:disabled{opacity:.5;cursor:not-allowed;}
+.wv-pdf-btn.primary{background:#4d7c3f;border-color:#35592b;color:#fff;}
+.wv-pdf-btn.primary:hover{background:#3f6833;}
+.wv-pdf-btn.danger{background:#b8482c;border-color:#8a331d;color:#fff;}
+.wv-pdf-btn.small{padding:6px 10px;font-size:.82rem;min-height:34px;}
+.wv-pdf-file-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:#efe0c2;border:1px solid #c69f73;font-size:.84rem;color:#4a2f1a;font-weight:600;max-width:100%;word-break:break-all;}
+.wv-pdf-progress-wrap{display:flex;flex-direction:column;gap:6px;}
+.wv-pdf-progress-bar{height:10px;border-radius:999px;background:#ead8ba;overflow:hidden;border:1px solid #c69f73;}
+.wv-pdf-progress-fill{height:100%;background:linear-gradient(90deg,#598e46,#7ab356);width:0%;transition:width .2s ease;}
+.wv-pdf-status{margin:0;font-size:.86rem;color:#5a3f26;line-height:1.4;}
+.wv-pdf-summary{display:flex;flex-wrap:wrap;gap:6px;}
+.wv-pdf-pill{padding:5px 10px;border-radius:999px;font-size:.8rem;font-weight:700;border:1.5px solid #c69f73;background:#f8ecd6;color:#4a2f1a;cursor:pointer;}
+.wv-pdf-pill.active{background:#533722;border-color:#533722;color:#fff8ea;}
+.wv-pdf-pill.kind-missing{border-color:#b8482c;color:#93351d;}
+.wv-pdf-pill.kind-missing.active{background:#b8482c;color:#fff;}
+.wv-pdf-pill.kind-day{border-color:#b7771d;color:#87550e;}
+.wv-pdf-pill.kind-day.active{background:#b7771d;color:#fff;}
+.wv-pdf-pill.kind-diff{border-color:#3a6f9e;color:#275278;}
+.wv-pdf-pill.kind-diff.active{background:#3a6f9e;color:#fff;}
+.wv-pdf-pill.kind-matched{border-color:#4d7c3f;color:#2f5c23;}
+.wv-pdf-pill.kind-matched.active{background:#4d7c3f;color:#fff;}
+.wv-pdf-list{display:flex;flex-direction:column;gap:10px;}
+.wv-pdf-item{background:#fff;border:1.5px solid #d5b892;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;}
+.wv-pdf-item-top{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:space-between;}
+.wv-pdf-badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:.76rem;font-weight:700;}
+.wv-pdf-badge.missing{background:#fde5de;color:#9b2f17;}
+.wv-pdf-badge.missing_in_day{background:#fef1d6;color:#8a560b;}
+.wv-pdf-badge.typo_candidate{background:#e4effa;color:#234f7a;}
+.wv-pdf-badge.meaning_diff{background:#e7f4e4;color:#2b5d21;}
+.wv-pdf-badge.matched{background:#edf2ea;color:#415f38;}
+.wv-pdf-meta{font-size:.8rem;color:#7a5d42;}
+.wv-pdf-compare{font-size:.84rem;background:#fbf4e6;border-radius:8px;padding:8px 10px;color:#4a331e;display:flex;flex-direction:column;gap:3px;}
+.wv-pdf-edit-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.wv-pdf-edit-grid .full{grid-column:1 / -1;}
+.wv-pdf-edit-grid label{display:flex;flex-direction:column;gap:3px;font-size:.78rem;color:#694c31;}
+.wv-pdf-edit-grid input{padding:7px 9px;border:1.5px solid #c9ab86;border-radius:8px;font-size:.88rem;min-height:36px;width:100%;box-sizing:border-box;}
+.wv-pdf-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;}
+.wv-pdf-preview-dialog{max-width:min(94vw,680px);width:100%;border:2px solid #8a623c;border-radius:14px;padding:12px;background:#fff8ea;color:#4a2f1a;}
+.wv-pdf-preview-dialog::backdrop{background:rgba(42,27,15,.55);}
+.wv-pdf-preview-img{width:100%;height:auto;border-radius:8px;border:1px solid #c69f73;background:#fff;display:block;margin-top:8px;}
+.wv-pdf-details summary{cursor:pointer;font-weight:700;color:#5c3f24;padding:4px 0;}
+.wv-pdf-empty{text-align:center;color:#7a5d42;padding:18px 8px;font-size:.9rem;margin:0;}
+.wv-pdf-shortcut-btn{padding:7px 11px;border-radius:10px;border:1.5px solid #9b7047;background:#fff4df;color:#4e321a;font-weight:700;font-size:.82rem;cursor:pointer;}
+@media (max-width:520px){
+ .wv-pdf-edit-grid{grid-template-columns:1fr;}
+}

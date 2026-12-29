@@ -22,7 +22,7 @@ test('native WebView foreground recovery does not erase user data',()=>{
  assert.doesNotMatch(java,/\.clearCache\(true\)|WebStorage\.getInstance\(\)\.deleteAllData|clearHistory\(\)/);
 });
 test('last user-selected screen is saved to native storage and restored after WebView recreation',()=>{
- for(const tab of ['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo']){
+ for(const tab of ['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo','pdf-audit']){
   assert.ok(java.includes('"'+tab+'"'),'native can save '+tab);
   assert.ok(shell.includes("'"+tab+"'"),'web can restore '+tab);
  }

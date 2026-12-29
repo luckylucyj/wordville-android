@@ -13,7 +13,7 @@
  const $=id=>document.getElementById(id);
  const BUCKET='wordville-backups', MANIFEST='snapshot.json';
  const LEARNING='wordville.rebuilt.v1',WORD_TAB='wordville.word-tab.view.v1';
- const VISIBLE_FIELDS=['wordville.rebuilt.v1','wordville.word-tab.view.v1','wordville.last-learning-tab.v1','wordville:resident-schedules:v1','wordville.sentences.v1','wordville.resident-social.v1','wordville.board.pins.v1','wordville.solo-learning.v1','wordville_room_v1','wordville.canvas.queue.v1','wordville.ui-language.v1','wordville.combine-days.v1'];
+ const VISIBLE_FIELDS=['wordville.rebuilt.v1','wordville.word-tab.view.v1','wordville.last-learning-tab.v1','wordville:resident-schedules:v1','wordville.sentences.v1','wordville.resident-social.v1','wordville.board.pins.v1','wordville.solo-learning.v1','wordville_room_v1','wordville.canvas.queue.v1','wordville.ui-language.v1','wordville.combine-days.v1','wordville.vocab-overrides.v1'];
  const MAX_IMAGE=5*1024*1024,MAX_MANIFEST=20*1024*1024;
  // How photos travel: this many at a time, and a new snapshot after each group.
  const WORKERS=3,GROUP_PHOTOS=100,GROUP_MS=60000;
@@ -105,7 +105,7 @@
    const parsed=JSON.parse(raw);
    learning=parsed.xp>0||parsed.coins>0||Object.keys(parsed.reviews).length>0||parsed.concepts.length>0;
   }
-  return learning||!!s.entries.length||!!s.events.length||!!s.photos.length||!!s.legacyImages.length||!!s.learning['wordville.sentences.v1']?.length||M.usedSocial(s.learning['wordville.resident-social.v1']);
+  return learning||!!s.entries.length||!!s.events.length||!!s.photos.length||!!s.legacyImages.length||!!s.learning['wordville.sentences.v1']?.length||M.usedSocial(s.learning['wordville.resident-social.v1'])||!!globalThis.WordvillePdfAuditModel?.hasOverrides(s.learning['wordville.vocab-overrides.v1']);
  }
  // What this device and a server last agreed on, per server ('shared' or 'account:<id>').
  async function withState(store,mode,work){

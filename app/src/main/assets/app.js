@@ -325,6 +325,53 @@ $('wv-rstudy-study-page').addEventListener('click',()=>{
  globalThis.WordvilleShell?.activate('learn');
 });
 
+let baseWords=[];
+function loadVocabOverrides(){
+ const model=globalThis.WordvillePdfAuditModel;
+ if(!model)return null;
+ try{return model.parseStore(localStorage.getItem(model.STORAGE_KEY));}
+ catch{return model.emptyStore();}
+}
+function refreshVocabularyUI(preserveSelections){
+ const prevDay=$('day-filter').value,prevA=$('word-a').value,prevB=$('word-b').value;
+ const model=globalThis.WordvillePdfAuditModel;
+ words=model?model.applyOverrides(baseWords,loadVocabOverrides()):baseWords.slice();
+ if(!globalThis.WordvilleBookOrder?.prepare(words))notify('PDF 순서 정보를 확인하지 못해 기존 순서로 표시합니다.');
+ migrateLearningAliases();
+ $('word-count').textContent=`총 ${words.length.toLocaleString()}개`;
+ const dayFilter=$('day-filter');
+ const firstDayOpt=dayFilter.options[0];
+ dayFilter.replaceChildren(...(firstDayOpt?[firstDayOpt]:[]));
+ for(const day of [...new Set(words.flatMap(w=>w.days||[]))].sort((a,b)=>a-b)){const option=make('option',day===0?'이디엄':`Day ${String(day).padStart(2,'0')}`);option.value=day;dayFilter.append(option);}
+ if(preserveSelections&&[...dayFilter.options].some(o=>o.value===prevDay))dayFilter.value=prevDay;
+ for(const id of ['word-a','word-b']){
+  const sel=$(id);sel.replaceChildren();
+  const frag=document.createDocumentFragment();
+  for(const w of words){const option=make('option','');option.value=w.id;globalThis.WordvilleVocabularyLocale?.bindOption(option,w.word,w.meaning);if(!globalThis.WordvilleVocabularyLocale)option.textContent=w.word;frag.append(option);}
+  sel.append(frag);
+ }
+ if(preserveSelections&&words.some(w=>w.id===prevA))$('word-a').value=prevA;
+ if(preserveSelections&&words.some(w=>w.id===prevB))$('word-b').value=prevB;
+ else $('word-b').selectedIndex=1;
+ connection();
+ if(!preserveSelections)restoreWordView();
+ renderWords();renderStats();initResidentDayOptions();
+ globalThis.WordvilleWords=words;
+}
+globalThis.WordvilleVocabOverrides={
+ getBaseWords:()=>baseWords,
+ getStore:()=>loadVocabOverrides()||globalThis.WordvillePdfAuditModel?.emptyStore()||{version:1,additions:{},edits:{},removed:{}},
+ saveStore(store){
+  const model=globalThis.WordvillePdfAuditModel;
+  if(!model)return false;
+  try{localStorage.setItem(model.STORAGE_KEY,model.serializeStore(store));}catch{return false;}
+  if(baseWords.length)refreshVocabularyUI(true);
+  document.dispatchEvent(new Event('wordville-vocab-updated'));
+  document.dispatchEvent(new Event('wordville-record-changed'));
+  return true;
+ },
+ reload(){if(baseWords.length){refreshVocabularyUI(true);document.dispatchEvent(new Event('wordville-vocab-updated'));}}
+};
 async function init(){
  // Never make the existing vocabulary and saved progress wait for IndexedDB
  // upgrades or the optional part-of-speech index. Samsung may defer either
@@ -336,7 +383,7 @@ async function init(){
   wordPartsOfSpeech=index;
   if(words.length){renderWords();if(active)renderWordPartsOfSpeech($('detail-word-pos'),active);}
  }).catch(()=>{wordPartsOfSpeech=null;});
- try{const res=await fetch('words.json');if(!res.ok)throw Error();words=await res.json();if(!globalThis.WordvilleBookOrder?.prepare(words))notify('PDF 순서 정보를 확인하지 못해 기존 순서로 표시합니다.');migrateLearningAliases();$('word-count').textContent=`총 ${words.length.toLocaleString()}개`;for(const day of [...new Set(words.flatMap(w=>w.days||[]))].sort((a,b)=>a-b)){const option=make('option',day===0?'이디엄':`Day ${String(day).padStart(2,'0')}`);option.value=day;$('day-filter').append(option);}for(const w of words){for(const id of ['word-a','word-b']){const option=make('option','');option.value=w.id;globalThis.WordvilleVocabularyLocale?.bindOption(option,w.word,w.meaning);if(!globalThis.WordvilleVocabularyLocale)option.textContent=w.word;$(id).append(option);}}$('word-b').selectedIndex=1;connection();restoreWordView();renderWords();renderStats();initResidentDayOptions();globalThis.WordvilleWords=words;document.dispatchEvent(new Event('wordville-words-ready'));}catch(error){
+ try{const res=await fetch('words.json');if(!res.ok)throw Error();baseWords=await res.json();refreshVocabularyUI(false);document.dispatchEvent(new Event('wordville-words-ready'));}catch(error){
  globalThis.__wordvilleInitError=String(error?.stack||error);
  console.error('Wordville vocabulary initialization failed',error);
  notify('단어장을 불러오지 못했습니다. 앱을 다시 실행해 주세요.');

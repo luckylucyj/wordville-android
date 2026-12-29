@@ -13,7 +13,7 @@
  const DAY=86400000,INTERVALS=[1,3,7,14,30];
  const LEARNING='wordville.rebuilt.v1',WORD_TAB='wordville.word-tab.view.v1',LAST_TAB='wordville.last-learning-tab.v1';
  const SENTENCES='wordville.sentences.v1',SOLO='wordville.solo-learning.v1',SOCIAL='wordville.resident-social.v1';
- const ROOM='wordville_room_v1',QUEUE='wordville.canvas.queue.v1';
+ const ROOM='wordville_room_v1',QUEUE='wordville.canvas.queue.v1',VOCAB_OVERRIDES='wordville.vocab-overrides.v1';
  // What an unused device holds. Counting from zero is only right when the last
  // agreed state is known; otherwise the larger total is used.
  const UNUSED={[LEARNING]:'{"version":1,"xp":0,"coins":0,"reviews":{},"concepts":[]}',[SOLO]:'{"version":1,"earned":0}'};
@@ -150,6 +150,26 @@
   return number(remote.savedAt)>number(local.savedAt)?remote:local;
  };
 
+ function vocabOverrides(base,local,remote){
+  const b=object(base),l=object(local),r=object(remote);
+  const removed={...object(b.removed)};
+  for(const side of [object(l.removed),object(r.removed)]){
+   for(const [id,ts] of Object.entries(side))if(number(ts)>number(removed[id]))removed[id]=number(ts);
+  }
+  const mergeMap=bucket=>{
+   const bm=object(b[bucket]),lm=object(l[bucket]),rm=object(r[bucket]),out={};
+   for(const id of new Set([...Object.keys(lm),...Object.keys(rm)])){
+    const picked=pick(has(bm,id)?bm[id]:undefined,has(lm,id)?lm[id]:undefined,has(rm,id)?rm[id]:undefined,
+     (_b,lv,rv)=>number(rv?.updatedAt)>number(lv?.updatedAt)?rv:lv);
+    if(!picked)continue;
+    if(has(removed,id)&&number(removed[id])>=number(picked.updatedAt))continue;
+    out[id]=picked;
+   }
+   return out;
+  };
+  return {version:1,additions:mergeMap('additions'),edits:mergeMap('edits'),removed};
+ }
+
  // One localStorage value. A missing value never erases the other side's.
  function setting(key,baseRaw,localRaw,remoteRaw,deleted){
   if(!remoteRaw||localRaw===remoteRaw&&!(key in UNUSED))return localRaw||remoteRaw||'';
@@ -161,6 +181,7 @@
   }
   let merged;
   if(key===SENTENCES)merged=sentences(base,local,remote,deleted);
+  else if(key===VOCAB_OVERRIDES)merged=vocabOverrides(base,local,remote);
   else if(key===LEARNING){
    if(!validLearning(remote))return localRaw;
    if(!validLearning(local))return remoteRaw;
