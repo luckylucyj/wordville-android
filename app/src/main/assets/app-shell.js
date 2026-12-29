@@ -15,7 +15,7 @@ const tabDefs=[
 ];
 let current='town',lastScreen='town';
 const lastTabKey='wordville.last-learning-tab.v1';
-const rememberedScreens=new Set(['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo']);
+const rememberedScreens=new Set(['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo','pdf-audit']);
 let resumeScreen='town';
 try{
  const local=localStorage.getItem(lastTabKey);
@@ -101,7 +101,12 @@ const soloShortcut=document.createElement('button');
 soloShortcut.id='wv-solo-shortcut';soloShortcut.type='button';
 soloShortcut.textContent='🎮 1인용 단어 게임 · 내 방';
 soloShortcut.addEventListener('click',()=>activate('solo'));
-get('learn')?.querySelector('.wv-day-summary')?.append(soloShortcut);
+const pdfAuditShortcut=document.createElement('button');
+pdfAuditShortcut.id='wv-pdf-audit-shortcut';pdfAuditShortcut.type='button';
+pdfAuditShortcut.className='wv-pdf-shortcut-btn';
+pdfAuditShortcut.textContent='📄 PDF 검수';
+pdfAuditShortcut.addEventListener('click',()=>activate('pdf-audit'));
+get('learn')?.querySelector('.wv-day-summary')?.append(soloShortcut,pdfAuditShortcut);
 const oldNav=get('wv-learning-nav');
 const account=document.createElement('section');
 account.id='wv-account-view';account.hidden=true;account.className='wv-account-screen';
@@ -127,7 +132,7 @@ for(const [key,icon,label] of tabDefs){
 document.body.append(dock);
 const more=document.createElement('div');more.id='wv-more-panel';more.className='wv-more-panel';
 more.setAttribute('aria-label','Wordville 추가 기능');more.hidden=true;
-for(const [key,icon,label] of [['solo','🎮','혼자 하는 단어 게임'],['sentences','✍','나의 영어 문장'],['interpretation','✓','해석 피드백'],['notes','📝','Day별 생각코딩 노트'],['gallery','🖼️','기억 이미지 보관함'],['schedule','🕒','주민 일정 관리'],['lab','✦','단어 조합실'],['book','▧','개념 도감'],['account','⚙','계정·동기화']]){
+for(const [key,icon,label] of [['solo','🎮','혼자 하는 단어 게임'],['pdf-audit','📄','PDF 단어 검수'],['sentences','✍','나의 영어 문장'],['interpretation','✓','해석 피드백'],['notes','📝','Day별 생각코딩 노트'],['gallery','🖼️','기억 이미지 보관함'],['schedule','🕒','주민 일정 관리'],['lab','✦','단어 조합실'],['book','▧','개념 도감'],['account','⚙','계정·동기화']]){
  const b=document.createElement('button');b.type='button';b.dataset.more=key;
  const symbol=document.createElement('span');symbol.textContent=icon+' ';symbol.setAttribute('aria-hidden','true');
  const title=document.createElement('span');title.className='wv-more-text';title.dataset.sourceLabel=label;
@@ -151,7 +156,7 @@ function openResidentSchedule(){
  scheduleScreen.scrollTop=0;
 }
 function activate(screen){
- if(!['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo'].includes(screen))return;
+ if(!['town','places','residents','learn','review','lab','book','notes','gallery','account','sentences','interpretation','schedule','solo','pdf-audit'].includes(screen))return;
  current=screen;lastScreen=screen;
  // Restore the Word tab only when it was the last active screen. Other tabs
  // still use their normal startup behavior without resuming unfinished quizzes.
@@ -188,12 +193,14 @@ function activate(screen){
  get('wv-interpretation-view').hidden=screen!=='interpretation';
  const soloView=get('wv-solo-view');if(soloView)soloView.hidden=screen!=='solo';
  if(screen==='solo')globalThis.WordvilleSolo?.open();
+ const pdfAuditView=get('wv-pdf-audit-view');if(pdfAuditView)pdfAuditView.hidden=screen!=='pdf-audit';
+ if(screen==='pdf-audit')globalThis.WordvillePdfAudit?.open();
  scheduleScreen.hidden=screen!=='schedule';
   get('wv-gallery-view').hidden=screen!=='gallery';
   if(screen==='gallery')globalThis.WordvilleGallery?.renderArchive();
  account.hidden=screen!=='account';
  for(const [key,b] of buttons){
-  const active=key===screen||(key==='more'&&['notes','gallery','lab','book','account','sentences','interpretation','schedule','solo'].includes(screen));
+  const active=key===screen||(key==='more'&&['notes','gallery','lab','book','account','sentences','interpretation','schedule','solo','pdf-audit'].includes(screen));
   b.setAttribute('aria-current',active?'page':'false');
   b.setAttribute('aria-selected',String(active));
  }

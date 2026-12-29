@@ -52,6 +52,8 @@ public class MainActivity extends Activity {
  private static final String HOME="https://"+HOST+"/assets/index.html";
  private WebView web;
  private WordvillePronunciation pronunciation;
+ private WordvillePdfAuditor pdfAuditor;
+ private static final int REQUEST_PICK_PDF=101;
  private static final String SKELL_HOST="skell.sketchengine.eu";
  private static final String DICTIONARY_HOST="dictionary.cambridge.org";
  private static final String OXFORD_HOST="www.oxfordlearnersdictionaries.com";
@@ -252,7 +254,7 @@ public class MainActivity extends Activity {
    // learn/town-only whitelist discarded every other screen on process death.
    if(screen==null||!Arrays.asList("town","places","residents","learn",
      "review","lab","book","notes","gallery","account","sentences",
-     "interpretation","schedule","solo").contains(screen))return false;
+     "interpretation","schedule","solo","pdf-audit").contains(screen))return false;
    return prefs().edit().putString(NATIVE_TAB_KEY,screen).commit();
   }
  }
@@ -367,9 +369,55 @@ public class MainActivity extends Activity {
   current.post(()->{if(current==web&&pageReady)current.evaluateJavascript(js,null);});
  }
 
+ private final class WordvillePdfAuditBridge {
+  private final WebView owner;
+  WordvillePdfAuditBridge(WebView owner){this.owner=owner;}
+  @JavascriptInterface public void pickPdf(){
+   runOnUiThread(()->{
+    if(owner!=web||!pageReady)return;
+    Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT);
+    intent.addCategory(Intent.CATEGORY_OPENABLE);
+    intent.setType("application/pdf");
+    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    try{startActivityForResult(intent,REQUEST_PICK_PDF);}
+    catch(ActivityNotFoundException e){sendPdfAuditEvent("onPdfSelected","{\"error\":\"PDF 선택 앱을 열 수 없습니다.\"}");}
+   });
+  }
+  @JavascriptInterface public void scanPages(String pagesJson,int sessionId){
+   if(sessionId<1||pagesJson==null||pagesJson.length()>16000)return;
+   try{
+    JSONArray arr=new JSONArray(pagesJson);
+    if(arr.length()<1||arr.length()>2000)return;
+    int[] pages=new int[arr.length()];
+    for(int i=0;i<arr.length();i++){
+     int p=arr.optInt(i,-1);
+     if(p<1||p>2000)return;
+     pages[i]=p;
+    }
+    if(pdfAuditor!=null)pdfAuditor.scanPages(pages,sessionId);
+   }catch(Exception ignored){}
+  }
+  @JavascriptInterface public void cancelScan(){
+   if(pdfAuditor!=null)pdfAuditor.cancel();
+  }
+  @JavascriptInterface public void renderPagePreview(int pageNumber,int requestId){
+   if(pageNumber<1||pageNumber>2000||requestId<1)return;
+   if(pdfAuditor!=null)pdfAuditor.renderPagePreview(pageNumber,requestId);
+  }
+ }
+ private void sendPdfAuditEvent(String method,String payloadJson){
+  if(method==null||!method.matches("[A-Za-z0-9_]{1,40}"))return;
+  String js="window.WordvillePdfAudit&&window.WordvillePdfAudit."+method+"("+JSONObject.quote(payloadJson==null?"{}":payloadJson)+");";
+  runOnUiThread(()->{
+   WebView current=web;
+   if(current!=null&&pageReady)current.evaluateJavascript(js,null);
+  });
+ }
+
  @Override public void onCreate(Bundle saved) {
   super.onCreate(saved);
   pronunciation=new WordvillePronunciation(this,this::onPronunciationResult);
+  pdfAuditor=new WordvillePdfAuditor(this,this::sendPdfAuditEvent);
   // Keep the status and navigation bar insets outside of the WebView.
   getWindow().setStatusBarColor(Color.rgb(83,55,34));
   getWindow().setNavigationBarColor(Color.rgb(83,55,34));
@@ -422,6 +470,7 @@ public class MainActivity extends Activity {
   view.addJavascriptInterface(new WordvilleInterpretationBridge(view),"WordvilleInterpretationNative");
   view.addJavascriptInterface(new WordvilleTranslationBridge(),"WordvilleTranslate");
   view.addJavascriptInterface(new WordvilleDictionaryClipboardBridge(view),"WordvilleDictionaryClipboard");
+  view.addJavascriptInterface(new WordvillePdfAuditBridge(view),"WordvillePdfAuditNative");
   WebViewAssetLoader loader=new WebViewAssetLoader.Builder()
     .addPathHandler("/assets/",new WebViewAssetLoader.AssetsPathHandler(this)).build();
   view.setWebViewClient(new WebViewClient(){
@@ -649,6 +698,14 @@ public class MainActivity extends Activity {
  }
  @Override protected void onActivityResult(int request,int result,Intent data){
   super.onActivityResult(request,result,data);
+  if(request==REQUEST_PICK_PDF){
+   if(result==Activity.RESULT_OK&&data!=null&&data.getData()!=null&&"content".equals(data.getData().getScheme())){
+    if(pdfAuditor!=null)pdfAuditor.openPdf(data.getData());
+   }else{
+    sendPdfAuditEvent("onPdfSelected","{\"error\":\"PDF 선택이 취소되었습니다.\"}");
+   }
+   return;
+  }
   if(request==100&&chooser!=null){
    ValueCallback<Uri[]> pending=chooser;
    chooser=null;
@@ -665,6 +722,7 @@ public class MainActivity extends Activity {
  }
  @Override protected void onDestroy(){
   if(pronunciation!=null)pronunciation.close();
+  if(pdfAuditor!=null)pdfAuditor.close();
   for(Translator translator:wordTranslators.values())translator.close();
   wordTranslators.clear();
   closeWebView();
