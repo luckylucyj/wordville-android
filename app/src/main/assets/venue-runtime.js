@@ -230,7 +230,7 @@ function draw(){
   if(a.id===focusedResidentId){
    ctx.strokeStyle='#ffdf67';ctx.lineWidth=Math.max(2,2*uiScale);
    ctx.beginPath();ctx.ellipse(x,y+2,Math.round(14*uiScale),Math.round(5*uiScale),0,0,Math.PI*2);ctx.stroke();
-   ctx.font='bold '+fontPx+'px sans-serif';ctx.textAlign='center';
+   ctx.font='bold '+fontPx+'px UwU,Moneygraphy,sans-serif';ctx.textAlign='center';
    const fw=Math.round(70*uiScale),fh=Math.round(15*uiScale);
    ctx.fillStyle='#fff3c9';ctx.fillRect(x-fw/2,headY-Math.round(32*uiScale),fw,fh);
    ctx.fillStyle='#59412e';ctx.fillText(({ko:'현재 위치',en:'Here','zh-CN':'当前位置',ja:'現在地'})[root.WordvilleI18n?.language||'ko'],x,headY-Math.round(21*uiScale));
@@ -239,7 +239,7 @@ function draw(){
    ctx.fillStyle='#fff6dfed';
    const localized=root.WordvilleScheduleLocale?.activity(a.behaviorText)||a.behaviorText;
    const label=localized.length>20?localized.slice(0,20)+'…':localized;
-   ctx.font='bold '+fontPx+'px sans-serif';ctx.textAlign='center';
+   ctx.font='bold '+fontPx+'px UwU,Moneygraphy,sans-serif';ctx.textAlign='center';
    const w=Math.min(Math.round(145*uiScale),Math.max(Math.round(55*uiScale),ctx.measureText(label).width+Math.round(12*uiScale)));
    const lh=Math.round(16*uiScale);
    ctx.fillRect(x-w/2,headY-Math.round(18*uiScale),w,lh);

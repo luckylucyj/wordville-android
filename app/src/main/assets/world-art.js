@@ -15,7 +15,7 @@ const rng=(n)=>{let v=Math.sin(n*127.1+43.17)*43758.5453;return v-Math.floor(v)}
 function rect(c,x,y,w,h,color){c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),Math.ceil(w),Math.ceil(h));}
 function poly(c,a,color){c.fillStyle=color;c.beginPath();a.forEach((p,i)=>i?c.lineTo(Math.round(p[0]),Math.round(p[1])):c.moveTo(Math.round(p[0]),Math.round(p[1])));c.closePath();c.fill();}
 function line(c,x,y,a,b,color,w=1){c.strokeStyle=color;c.lineWidth=w;c.beginPath();c.moveTo(Math.round(x),Math.round(y));c.lineTo(Math.round(a),Math.round(b));c.stroke();}
-function label(c,s,x,y,color='#fbefcd',size=9){c.fillStyle=color;c.font='bold '+size+'px monospace';c.textAlign='center';c.fillText(s,x,y);}
+function label(c,s,x,y,color='#fbefcd',size=9){c.fillStyle=color;c.font='bold '+size+'px UwU,Moneygraphy,sans-serif';c.textAlign='center';c.fillText(s,x,y);}
 function leaf(c,x,y,scale=1,shade=COL.leaf){const z=scale;rect(c,x-2*z,y-9*z,5*z,14*z,'#6e5946');for(let i=0;i<13;i++){const dx=Math.sin(i*2.4)*14*z,dy=Math.cos(i*.9)*8*z-15*z;rect(c,x+dx-5*z,y+dy-4*z,8*z,8*z,i%4===0?COL.leaf2:shade);}for(let i=0;i<4;i++)rect(c,x+Math.sin(i*4)*11*z,y-22*z+i*3*z,3*z,3*z,'#a5c681');}
 function blossom(c,x,y,i=0){const colors=['#e1a1a9','#edc6a0','#c7a5d5','#f8e2a0'];rect(c,x-2,y-2,5,5,colors[i%4]);rect(c,x,y,2,2,'#fdf0c5');}
 function shrub(c,x,y,seed=1){rect(c,x-10,y-4,20,8,'#3a7651');rect(c,x-9,y-9,18,7,'#63975d');for(let j=0;j<7;j++){const dx=(rng(seed+j)*21-10)|0;blossom(c,x+dx,y-8-(rng(j+seed)*9|0),j+seed);}}

@@ -183,7 +183,7 @@ function installPreview(){
       for(let i=0;i<previewPeople.length;i++){
        const gx=i%4*80+40,gy=Math.floor(i/4)*96+64;
        W.paint(g,{id:previewPeople[i].id,direction:facing.value,walkDistance:beat*stepDistance},gx,gy,{width:48,height:48,walking:moving,action,phase:beat,idlePhase:beat});
-       g.textAlign='center';g.font='12px sans-serif';g.fillStyle='#47392f';
+       g.textAlign='center';g.font='12px UwU,Moneygraphy,sans-serif';g.fillStyle='#47392f';
        g.fillText(root.WordvilleI18n?.translate(previewPeople[i].name)||previewPeople[i].name,gx,Math.floor(i/4)*96+85,76);
       }
     }

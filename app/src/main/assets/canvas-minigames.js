@@ -417,7 +417,7 @@
    if(lw){c.strokeStyle=stroke;c.lineWidth=lw;c.stroke();}
   }
   text(text,x,y,size=18,color=INK,weight='700',maxWidth){
-   const c=this.ctx;c.fillStyle=color;c.textAlign='center';c.font=weight+' '+size+'px system-ui, sans-serif';
+   const c=this.ctx;c.fillStyle=color;c.textAlign='center';c.font=weight+' '+size+'px UwU,Moneygraphy,system-ui,sans-serif';
    c.fillText(String(text),x,y,maxWidth||W-40);
   }
   background(top,bottom){
@@ -590,7 +590,7 @@
    const bw=76,bx=Math.max(10,Math.min(cw-bw-10,fa.x-bw/2)),by=fa.y+jumpOff-106;
    c.fillStyle='#fffdf5f2';c.strokeStyle=INK;c.lineWidth=2;
    c.beginPath();c.roundRect(bx,by,bw,22,8);c.fill();c.stroke();
-   c.fillStyle=INK;c.textAlign='center';c.font='800 11px system-ui, sans-serif';
+   c.fillStyle=INK;c.textAlign='center';c.font='800 11px UwU,Moneygraphy,system-ui,sans-serif';
    c.fillText(mood,bx+bw/2,by+15);
    // Pixel sparkles / crumbs
    for(const pt of (g.particles||[])){

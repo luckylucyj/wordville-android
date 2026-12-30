@@ -19,7 +19,7 @@ const scheduleMinute=()=>schedulePreview==='auto'?S.minuteNow():Number(scheduleP
 const paints={day:{sky:'#9ccdda',ground:'#93b078',stone:'#d8ceb3',shade:'#b3a58b',roof:'#536a82',wall:'#e1d3b8',side:'#b5ac98',leaf:'#5c8b59',leaf2:'#83a15e',window:'#668396',path:'#c9c4b2'},dusk:{sky:'#b5a1b3',ground:'#718064',stone:'#b9a695',shade:'#94887e',roof:'#4c566c',wall:'#cbb7a8',side:'#9a8e8b',leaf:'#526e56',leaf2:'#71825a',window:'#e8c482',path:'#aaa199'},night:{sky:'#172b48',ground:'#344a43',stone:'#667078',shade:'#4c5766',roof:'#2d405a',wall:'#839096',side:'#616e7c',leaf:'#324f48',leaf2:'#436459',window:'#eed598',path:'#657480'}};
 const r=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h));};
 function poly(points,color){ctx.fillStyle=color;ctx.beginPath();points.forEach(([x,y],i)=>i?ctx.lineTo(Math.round(x),Math.round(y)):ctx.moveTo(Math.round(x),Math.round(y)));ctx.closePath();ctx.fill();}
-function text(s,x,y,size=7,color='#263b3d'){ctx.fillStyle=color;ctx.font=`${size}px monospace`;ctx.textAlign='center';ctx.fillText(s,Math.round(x),Math.round(y));}
+function text(s,x,y,size=7,color='#263b3d'){ctx.fillStyle=color;ctx.font=`${size}px UwU,Moneygraphy,sans-serif`;ctx.textAlign='center';ctx.fillText(s,Math.round(x),Math.round(y));}
 function tree(x,y,p){r(x-2,y-27,4,29,'#78634f');r(x-11,y-51,21,32,p.leaf);r(x-18,y-45,36,23,p.leaf);r(x-12,y-58,24,31,p.leaf);r(x-9,y-53,15,22,p.leaf2);r(x-15,y-43,11,12,p.leaf2);r(x-8,y+1,17,3,'#334e4433');}
 function building(x,y,w,h,label,accent,p,variant=0){
  const side=11,roof=17;r(x+7,y+4,w+side,7,'#273b4233');r(x,y-h,w,h,p.wall);poly([[x+w,y-h],[x+w+side,y-h-8],[x+w+side,y-6],[x+w,y]],p.side);

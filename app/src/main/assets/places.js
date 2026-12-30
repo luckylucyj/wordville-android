@@ -64,7 +64,7 @@ function show(view){
     drawing.fillStyle='#f4e1b9';
     drawing.fillRect(0,0,fallback.width,fallback.height);
     drawing.fillStyle='#553923';
-    drawing.font='bold 22px sans-serif';
+    drawing.font='bold 22px UwU,Moneygraphy,sans-serif';
     drawing.fillText('WORDVILLE',28,70);
    }
   }
@@ -167,7 +167,7 @@ function render(){
 function step(d){const items=listed(),i=items.findIndex(p=>p.id===active);pick(items[(i+d+items.length)%items.length].id);}
 function rect(x,y,w,h,c){ctx.fillStyle=c;ctx.fillRect(x,y,w,h);}
 function outlined(x,y,w,h,c,b='#624736'){rect(x-4,y-4,w+8,h+8,b);rect(x,y,w,h,c);}
-function text(s,x,y,size=17,c='#513523'){ctx.fillStyle=c;ctx.textAlign='center';ctx.font='bold '+size+'px monospace';ctx.fillText(s,x,y);}
+function text(s,x,y,size=17,c='#513523'){ctx.fillStyle=c;ctx.textAlign='center';ctx.font='bold '+size+'px UwU,Moneygraphy,sans-serif';ctx.fillText(s,x,y);}
 function scenery(p){
  const indoor=['gym','burger','icecream','pub','museum','cafe','bookstore','clinic','library','studio','market','workshop'].includes(p.id);
  rect(0,0,512,240,indoor?'#bfa078':'#9fc7bd');
