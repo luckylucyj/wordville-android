@@ -3,7 +3,7 @@
  --wv-ink:#3e2b22; --wv-deep:#513421; --wv-border:#845634;
  --wv-wood:#8f6037; --wv-wood-light:#b98b53; --wv-cream:#fff1cf;
  --wv-parchment:#f5dfb1; --wv-grass:#63875b; --wv-shadow:#39291c;
- color-scheme:light; font-family:system-ui,"Malgun Gothic",sans-serif;
+ color-scheme:light; font-family:var(--wv-font);
 }
 html{background:#e6d6b2;scroll-behavior:smooth}
 body{background:repeating-linear-gradient(0deg,#e3d3ad 0 24px,#e9d8b8 24px 48px);color:var(--wv-ink)}

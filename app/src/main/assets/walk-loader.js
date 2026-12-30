@@ -255,7 +255,7 @@ function installWalkPreview(){
     const petBeat=Math.floor(ms/175)%4;
     for(const [id,x,label] of [['cat',62,'고양이'],['dog',180,'강아지']]){
      paintPet(petCtx,{id,direction:direction.value,walkDistance:petBeat*3.5},x,107,{width:64,height:64,walking:true});
-     petCtx.fillStyle='#47392f';petCtx.font='12px sans-serif';petCtx.textAlign='center';petCtx.fillText(label,x,122);
+     petCtx.fillStyle='#47392f';petCtx.font='12px UwU,Moneygraphy,sans-serif';petCtx.textAlign='center';petCtx.fillText(label,x,122);
     }
    }
    if(!gallery.hidden){
@@ -263,7 +263,7 @@ function installWalkPreview(){
      for(let i=0;i<ids.length;i++){
       const col=i%4,row=Math.floor(i/4),gx=col*80+40,gy=row*96+63;
       paint(g,{id:ids[i],direction:direction.value,walkDistance:beat*STEP_DISTANCE},gx,gy,{width:32,height:32,walking:true});
-      g.textAlign='center';g.font='12px sans-serif';g.fillStyle='#47392f';
+      g.textAlign='center';g.font='12px UwU,Moneygraphy,sans-serif';g.fillStyle='#47392f';
       g.fillText(['알렉스','엘리엇','하비','샘','세바스찬','셰인','헤일리','레아','마루','페니','애비게일','에밀리'][i],gx,row*96+85);
      }
     }
