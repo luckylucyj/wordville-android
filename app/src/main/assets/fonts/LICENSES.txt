@@ -1,0 +1,10 @@
+Fonts bundled with Wordville. The files are unchanged originals and are included only to show the app's text.
+Do not modify them or pass them on as fonts; download them from the makers instead.
+
+UwU.ttf
+ (c) 2025 SEOUL YOUTH MEDIA CENTER SSRO.NET, designed by Kim Ryuna
+ https://www.ssro.net/media/media_view.jsp?bcate=fontdown&no=523380
+
+Moneygraphy-Rounded.ttf (version 1.1)
+ (c) 2024 Viva Republica (Toss)
+ https://toss.im/moneygraphy-font
